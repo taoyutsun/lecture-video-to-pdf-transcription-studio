@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .asr import test_openai_compatible_endpoint
 from .config import load_config
+from .gemini_asr import GEMINI_BASE_URL, test_gemini_endpoint
 from .credentials import CredentialError
 from .installer import cuda_runtime_installer, faster_whisper_installer
 from .jobs import manager
@@ -33,7 +34,7 @@ from .metadata import (
     SOURCE_REPO_URL,
 )
 from .models import AsrOptions, ConversionOptions
-from .providers import ProviderProfiles, model_has_timestamps, normalize_endpoint, profiles
+from .providers import ProviderProfiles, normalize_endpoint, profiles, validate_model_output
 from .security import LocalSessionMiddleware
 from .pipeline import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, is_supported_media_file, is_video_file, rebuild_pdf_from_metadata
 from .utils import detect_cuda_available, ensure_dir, package_installed, prepare_cuda_runtime, qwen_asr_install_hint, safe_slug
@@ -75,7 +76,7 @@ class EndpointTestRequest(BaseModel):
 
 class ProfileRequest(BaseModel):
     id: str | None = None
-    provider: Literal["groq", "openai", "qwen", "custom"]
+    provider: Literal["groq", "openai", "gemini", "qwen", "custom"]
     name: str = Field(default="", max_length=80)
     base_url: str = Field(max_length=2048)
     model: str = Field(max_length=256)
@@ -202,9 +203,14 @@ def create_app(profile_store: ProviderProfiles | None = None) -> FastAPI:
         use_saved = asr_payload.pop("use_saved_key")
         if req.asr.engine == "openai-compatible":
             endpoint, key, profile = credentials(profile_id, req.asr.endpoint_base_url, req.asr.api_key, use_saved)
-            asr_payload.update(endpoint_base_url=endpoint, api_key=key)
-            if not model_has_timestamps(profile["provider"] if profile else "custom", req.asr.model, endpoint) and req.asr.response_format not in {"json", "text"}:
-                raise HTTPException(status_code=400, detail="此模型不提供字幕時間戳，請選擇 text 或 json。")
+            provider = profile["provider"] if profile else ("gemini" if endpoint == GEMINI_BASE_URL else "custom")
+            asr_payload.update(endpoint_base_url=endpoint, api_key=key, endpoint_provider=provider)
+            try:
+                validate_model_output(provider, req.asr.model, endpoint, req.asr.response_format)
+                if provider == "gemini" and not key:
+                    raise ValueError("請輸入 Gemini API Key。")
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
         asr_options = AsrOptions(**asr_payload)
         if req.task in {"transcription", "slides_and_transcription"} and asr_options.engine == "none":
             raise HTTPException(status_code=400, detail="Transcription requires an ASR engine.")
@@ -282,7 +288,7 @@ def create_app(profile_store: ProviderProfiles | None = None) -> FastAPI:
     @app.post("/api/test-openai-endpoint")
     def test_endpoint(req: EndpointTestRequest):
         endpoint, key, profile = credentials(req.profile_id, req.base_url, req.api_key, req.use_saved_key)
-        result = test_openai_compatible_endpoint(endpoint, key)
+        result = test_gemini_endpoint(endpoint, key) if endpoint == GEMINI_BASE_URL else test_openai_compatible_endpoint(endpoint, key)
         if key:
             result["message"] = str(result.get("message", "")).replace(key, "[redacted]")
         if result.get("ok") and profile:

@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from .credentials import CredentialError, WindowsCredentialStore
+from .gemini_asr import GEMINI_BASE_URL, GEMINI_TRANSCRIBE
 
 PROVIDERS = {
     "groq": {
@@ -19,8 +20,12 @@ PROVIDERS = {
     },
     "openai": {
         "name": "OpenAI", "base_url": "https://api.openai.com/v1",
-        "models": ["whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"],
-        "default_model": "whisper-1", "timestamps": True,
+        "models": ["gpt-transcribe", "whisper-1", "gpt-4o-transcribe-diarize", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"],
+        "default_model": "gpt-transcribe", "timestamps": True,
+    },
+    "gemini": {
+        "name": "Gemini", "base_url": GEMINI_BASE_URL,
+        "models": [GEMINI_TRANSCRIBE], "default_model": GEMINI_TRANSCRIBE, "timestamps": True,
     },
     "qwen": {
         "name": "本機 QwenASR", "base_url": "http://127.0.0.1:11435",
@@ -44,9 +49,31 @@ def normalize_endpoint(value: str) -> str:
     return urlunsplit((parsed.scheme, netloc, parsed.path.rstrip("/"), "", ""))
 
 
+LEGACY_OPENAI_MODELS = {"whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "gpt-4o-transcribe-diarize"}
+OPENAI_TIMED_MODELS = {"whisper-1", "gpt-4o-transcribe-diarize"}
+OUTPUT_FORMATS = {"srt", "verbose_json", "json", "text"}
+TIMED_FORMATS = {"srt", "verbose_json"}
+
+
+def model_capability(provider: str, model: str, base_url: str = "") -> dict:
+    if provider == "openai" or urlsplit(base_url).hostname == "api.openai.com":
+        timestamps = model in OPENAI_TIMED_MODELS
+        return {"timestamps": timestamps, "deprecated_on": "2027-02-26" if model in LEGACY_OPENAI_MODELS else None}
+    if provider == "gemini":
+        return {"timestamps": model == GEMINI_TRANSCRIBE, "deprecated_on": None}
+    # Custom capability is unknown until the endpoint returns actual timestamps.
+    return {"timestamps": None if provider == "custom" else True, "deprecated_on": None}
+
+
 def model_has_timestamps(provider: str, model: str, base_url: str = "") -> bool:
-    is_openai = provider == "openai" or urlsplit(base_url).hostname == "api.openai.com"
-    return not (is_openai and model in {"gpt-4o-transcribe", "gpt-4o-mini-transcribe"})
+    return model_capability(provider, model, base_url)["timestamps"] is not False
+
+
+def validate_model_output(provider: str, model: str, base_url: str, response_format: str) -> None:
+    if response_format not in OUTPUT_FORMATS:
+        raise ValueError("不支援的輸出格式。")
+    if response_format in TIMED_FORMATS and not model_has_timestamps(provider, model, base_url):
+        raise ValueError("此模型不提供字幕時間戳，請選擇 text 或 json。")
 
 
 def transcription_models(provider: str, names: list[str]) -> list[str]:
@@ -61,7 +88,7 @@ def default_settings(provider: str) -> dict:
     return {
         "id": provider if provider in PROVIDERS else None, "provider": provider, "name": preset.get("name", "自訂端點"),
         "base_url": preset.get("base_url", ""), "model": preset.get("default_model", ""),
-        "language": "", "response_format": "srt", "upload_strategy": "auto",
+        "language": "", "response_format": "text" if provider == "openai" else "srt", "upload_strategy": "auto",
         "max_chunk_mb": 20, "chunk_minutes": 10,
         "models": list(preset.get("models", [])), "models_checked_at": None,
         "server_managed_model": provider == "qwen",
@@ -99,7 +126,10 @@ class ProviderProfiles:
 
     def _profile(self, data: dict, profile_id: str) -> dict:
         if profile_id in PROVIDERS:
-            return {**default_settings(profile_id), **data["profiles"].get(profile_id, {})}
+            profile = {**default_settings(profile_id), **data["profiles"].get(profile_id, {})}
+            # Saved pre-upgrade model lists must not hide new bundled presets.
+            profile["models"] = list(dict.fromkeys([*PROVIDERS[profile_id]["models"], *profile.get("models", [])]))
+            return profile
         if profile_id in data["profiles"]:
             return dict(data["profiles"][profile_id])
         raise ValueError("找不到此服務設定檔。")
@@ -119,9 +149,11 @@ class ProviderProfiles:
                     result["key_status"] = "金鑰已安全保存"
             except CredentialError:
                 result["key_status"] = "憑證庫暫時無法讀取"
+        if profile["provider"] in PROVIDERS:
+            result["models"] = list(dict.fromkeys([*PROVIDERS[profile["provider"]]["models"], *profile["models"]]))
         result["model_capabilities"] = {
-            model: {"timestamps": model_has_timestamps(profile["provider"], model, profile["base_url"])}
-            for model in profile["models"]
+            model: model_capability(profile["provider"], model, profile["base_url"])
+            for model in result["models"]
         }
         return result
 
@@ -162,10 +194,7 @@ class ProviderProfiles:
                 raise ValueError("內建服務網址固定；其他網址請建立自訂端點。")
             if provider in PROVIDERS and profile["model"] not in PROVIDERS[provider]["models"]:
                 raise ValueError("此模型不在服務的已知轉錄模型清單。")
-            if profile["response_format"] not in {"srt", "verbose_json", "json", "text"}:
-                raise ValueError("不支援此輸出格式。")
-            if not model_has_timestamps(provider, profile["model"], profile["base_url"]) and profile["response_format"] not in {"json", "text"}:
-                raise ValueError("此模型不提供字幕時間戳，請選擇 text 或 json。")
+            validate_model_output(provider, profile["model"], profile["base_url"], profile["response_format"])
             if profile["upload_strategy"] not in {"auto", "direct", "chunked"}:
                 raise ValueError("不支援此上傳策略。")
             if not 5 <= profile["max_chunk_mb"] <= 95 or not 2 <= profile["chunk_minutes"] <= 30:

@@ -72,7 +72,7 @@ function renderProfiles(selected) {
 function renderEndpointModels(profile, current = profile.model) {
   const names = [...new Set(profile.models || [])];
   if (current && !names.includes(current)) names.push(current);
-  $("endpointModel").replaceChildren(...names.map((model) => new Option(model === "default" ? "default（由端點配置）" : model, model)));
+  $("endpointModel").replaceChildren(...names.map((model) => new Option(modelDisplayLabel(profile, model), model)));
   if (profile.provider === "custom" && !profile.server_managed_model) $("endpointModel").add(new Option("手動輸入模型 ID", "__custom"));
   $("endpointModel").value = current || names[0] || "__custom";
   $("endpointModel").disabled = profile.provider === "qwen" || profile.server_managed_model;
@@ -313,18 +313,42 @@ function getSelectedLanguage() {
   return $("asrLanguage").value || null;
 }
 
+function endpointCapability(profile, model) {
+  const capability = profile?.model_capabilities?.[model];
+  if (capability) return capability;
+  let host = "";
+  try { host = new URL($("endpointBaseUrl").value).hostname; } catch { /* Incomplete URL. */ }
+  if (host === "api.openai.com") {
+    return { timestamps: ["whisper-1", "gpt-4o-transcribe-diarize"].includes(model) };
+  }
+  return { timestamps: null };
+}
+
+function modelDisplayLabel(profile, model) {
+  if (model === "default") return "default（由端點配置）";
+  const cap = endpointCapability(profile, model);
+  const outputs = cap.timestamps === true ? "支援 SRT" : cap.timestamps === false ? "僅 TXT" : "時間戳依端點";
+  const retirement = cap.deprecated_on ? `；預定停用 ${cap.deprecated_on}` : "";
+  return `${model}（${outputs}${retirement}）`;
+}
+
 function setResponseFormatOptions() {
   const current = $("responseFormat").value;
-  let host = "";
-  try { host = new URL($("endpointBaseUrl").value).hostname; } catch { /* Incomplete custom URL. */ }
-  const textOnly = $("asrEngine").value === "openai-compatible"
-    && host === "api.openai.com"
-    && ["gpt-4o-transcribe", "gpt-4o-mini-transcribe"].includes(endpointModel());
-  const options = textOnly ? ["text", "json"] : ["srt", "verbose_json", "json", "text"];
-  $("responseFormat").innerHTML = options.map((format) => `<option value="${format}">${format}</option>`).join("");
+  const profile = state.activeProfile;
+  const cap = endpointCapability(profile, endpointModel());
+  const options = cap.timestamps === false ? ["text", "json"] : ["srt", "verbose_json", "json", "text"];
+  const labels = { srt: "TXT + SRT（含時間碼）", verbose_json: "TXT + SRT（以結構化時間碼產生）", json: "TXT（JSON 回應）", text: "TXT（無時間碼）" };
+  $("responseFormat").replaceChildren(...options.map((format) => new Option(labels[format], format)));
   $("responseFormat").value = options.includes(current) ? current : options[0];
-  if (textOnly) $("modelStatus").textContent = "此模型不提供字幕時間戳，僅輸出逐字稿 TXT";
+  if (!profile) return;
+  renderModelStatus();
+  const notes = [];
+  if (cap.timestamps === false) notes.push("此模型無字幕時間碼，僅輸出 TXT，不產生投影片時間對照。");
+  if (profile.provider === "gemini") notes.push("Gemini 以逐字時間碼產生 SRT。長檔自動分段，30 分鐘以上請勿選直接上傳。");
+  if (cap.deprecated_on) notes.push(`OpenAI 預定於 ${cap.deprecated_on} 停用此模型。`);
+  if (notes.length) $("modelStatus").textContent += `。 ${notes.join(" ")}`;
 }
+
 
 function renderFasterWhisperInstallStatus(data) {
   state.fasterWhisperInstall = data || {

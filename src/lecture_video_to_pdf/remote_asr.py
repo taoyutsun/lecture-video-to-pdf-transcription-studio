@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from urllib.parse import urlparse
 
 import httpx
@@ -49,13 +50,23 @@ def is_local_endpoint(base_url: str) -> bool:
     return hostname in {"127.0.0.1", "localhost", "::1"}
 
 
+def upload_size_limit(options: AsrOptions) -> int:
+    limit = max(5, min(95, int(options.endpoint_max_chunk_mb))) * BYTES_PER_MB
+    if urlsplit(options.endpoint_base_url).hostname == "api.openai.com":
+        return min(limit, 24_000_000)  # Leave margin below OpenAI's 25 MB cap.
+    return limit
+
+
 def resolve_upload_strategy(media_path: Path, options: AsrOptions) -> str:
     strategy = (options.endpoint_upload_strategy or "auto").lower()
+    if strategy == "direct" and urlsplit(options.endpoint_base_url).hostname == "api.openai.com":
+        if media_path.stat().st_size > 24_000_000:
+            raise ValueError("The file exceeds the OpenAI upload cap; choose Auto or Chunked.")
     if strategy in {"direct", "chunked"}:
         return strategy
     if is_local_endpoint(options.endpoint_base_url):
         return "direct"
-    max_bytes = max(5, min(95, int(options.endpoint_max_chunk_mb))) * BYTES_PER_MB
+    max_bytes = upload_size_limit(options)
     return "direct" if media_path.stat().st_size <= max_bytes else "chunked"
 
 
@@ -142,14 +153,17 @@ def prepare_audio_chunks(
     progress,
     ffmpeg_path: Path | None = None,
     overlap_seconds: float = CHUNK_OVERLAP_SECONDS,
+    max_duration_seconds: float | None = None,
 ) -> tuple[list[AudioChunk], Path, Path]:
     ffmpeg = ffmpeg_path or find_ffmpeg()
     if ffmpeg is None:
         raise RuntimeError("FFmpeg is required for chunked cloud transcription but was not found.")
 
     max_chunk_mb = max(5, min(95, int(options.endpoint_max_chunk_mb)))
-    max_bytes = max_chunk_mb * BYTES_PER_MB
+    max_bytes = upload_size_limit(options)
     chunk_seconds = max(2, min(30, int(options.endpoint_chunk_minutes))) * 60.0
+    if max_duration_seconds is not None:
+        chunk_seconds = min(chunk_seconds, max_duration_seconds - (2 * overlap_seconds))
     duration = probe_media_duration(media_path, ffmpeg)
     chunk_dir = ensure_dir(output_dir / ".asr_chunks")
     manifest_path = output_dir / "transcription_manifest.json"

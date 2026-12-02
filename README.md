@@ -41,8 +41,8 @@ py -3.10 -m venv .venv
 
 Release 提供兩種 Windows portable 壓縮檔：
 
-- `LectureVideo2PDF-v0.3.0-windows-x64.zip`：標準版，適合大多數使用者；支援 PDF 擷取、OpenAI-compatible endpoint、以及 `faster-whisper` CPU 轉錄。
-- `LectureVideo2PDF-v0.3.0-windows-x64-cuda.zip`：CUDA GPU 版，內建 CUDA 12 runtime，適合想用 NVIDIA GPU 加速本機 `faster-whisper` 的使用者；檔案明顯較大。
+- `LectureVideo2PDF-v0.4.0-windows-x64.zip`：標準版，適合大多數使用者；支援 PDF 擷取、OpenAI-compatible endpoint、以及 `faster-whisper` CPU 轉錄。
+- `LectureVideo2PDF-v0.4.0-windows-x64-cuda.zip`：CUDA GPU 版，內建 CUDA 12 runtime，適合想用 NVIDIA GPU 加速本機 `faster-whisper` 的使用者；檔案明顯較大。
 
 下載後解壓縮，進入解壓縮出的 `LectureVideo2PDF` 資料夾，直接雙擊 `LectureVideo2PDF.exe` 即可啟動 Web UI。
 
@@ -138,7 +138,7 @@ PDF 擷取不需要 ASR。Windows portable 標準版會內建 `faster-whisper` C
 
 裝置使用 `auto` 時會優先使用可用的 GPU。若選擇 `cuda` 或 `auto` 嘗試 GPU，但 CUDA runtime 無法載入，工具會先嘗試加入可用的 CUDA 12 DLL 目錄；只有 GPU 載入實際失敗時，才會自動退回 CPU/int8 轉錄並在結果區顯示提醒。
 
-若電腦有 NVIDIA GPU，但標準 portable 版無法載入 CUDA 12 runtime，請改用 `LectureVideo2PDF-v0.3.0-windows-x64-cuda.zip`。Source/dev 模式的 Web UI 會在 **faster-whisper** 設定區顯示「CUDA GPU 加速依賴」；使用者可勾選允許安裝，讓程式在開始轉換前背景安裝 GPU runtime。這些套件體積較大，因此不會在未確認時自動安裝。Portable release 不會在執行時安裝 CUDA runtime Python 套件；若要自行重新打包 GPU 版 portable，可在 source/dev 模式安裝依賴後執行 `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`。打包不會覆蓋已有輸出；重建時請指定新的 `-DistPath`。
+若電腦有 NVIDIA GPU，但標準 portable 版無法載入 CUDA 12 runtime，請改用 `LectureVideo2PDF-v0.4.0-windows-x64-cuda.zip`。Source/dev 模式的 Web UI 會在 **faster-whisper** 設定區顯示「CUDA GPU 加速依賴」；使用者可勾選允許安裝，讓程式在開始轉換前背景安裝 GPU runtime。這些套件體積較大，因此不會在未確認時自動安裝。Portable release 不會在執行時安裝 CUDA runtime Python 套件；若要自行重新打包 GPU 版 portable，可在 source/dev 模式安裝依賴後執行 `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`。打包不會覆蓋已有輸出；重建時請指定新的 `-DistPath`。
 
 手動安裝 CUDA runtime 依賴：
 
@@ -152,7 +152,7 @@ PDF 擷取不需要 ASR。Windows portable 標準版會內建 `faster-whisper` C
 
 ## OpenAI-compatible endpoint
 
-若已有本機或雲端 ASR 服務，請在 Web UI 選擇 **OpenAI-compatible endpoint**，並填入：
+若已有本機或雲端 ASR 服務，請在 Web UI 選擇 **雲端 API／相容端點**，並填入：
 
 - `base_url`
 - `api_key / token`
@@ -165,14 +165,22 @@ PDF 擷取不需要 ASR。Windows portable 標準版會內建 `faster-whisper` C
 
 v0.3.0 的 source/dev 與免安裝版皆提供服務設定檔：
 
-1. 在「服務 / 設定檔」選擇 Groq、OpenAI、本機 QwenASR，或「新增自訂端點」。內建服務會自動填入網址。
+1. 在「服務 / 設定檔」選擇 Groq、OpenAI、Gemini、本機 QwenASR，或「新增自訂端點」。內建服務會自動填入網址。
 2. 輸入金鑰，按「測試連線與更新模型」。只會列出已知的轉錄模型，不會混入聊天或文字轉語音模型。自訂端點可手動輸入模型 ID。
 3. 若要記住金鑰，勾選「將金鑰安全保存至 Windows 認證管理員」，再按「保存設定」。未勾選時只保存非敏感設定，金鑰僅供本次使用。
 4. 再次開啟工具會還原上次服務、模型、語言、格式與分段設定。已保存的金鑰不會填回瀏覽器，只顯示保存狀態；留空即可使用。可按「移除已保存金鑰」刪除。
 
-Groq 預設模型為 `whisper-large-v3-turbo`，也提供 `whisper-large-v3`。OpenAI 提供 `whisper-1`、`gpt-4o-transcribe`、`gpt-4o-mini-transcribe`；後兩者只輸出 TXT，不提供可靠的字幕時間戳，因此不開放 SRT 選項。`text`／`json` 選項使用服務的 JSON 回應，在本機輸出 TXT，不另存原始 JSON。
+| 服務／模型 | 逐字稿與字幕 |
+| --- | --- |
+| Groq：`whisper-large-v3-turbo`、`whisper-large-v3` | TXT 與時間碼 SRT |
+| OpenAI：`gpt-transcribe`（新設定預設） | 僅 TXT，不會產生 SRT 或投影片時間對照 |
+| OpenAI：`whisper-1`、`gpt-4o-transcribe-diarize` | TXT 與時間碼 SRT；OpenAI 預定於 **2027-02-26** 停用 |
+| OpenAI：`gpt-4o-transcribe`、`gpt-4o-mini-transcribe` | 僅 TXT；同日預定停用 |
+| Gemini：`gemini-3.5-transcribe` | TXT 或以 Google 的原始逐字時間碼組成 SRT；不需要 Google Cloud Speech-to-Text／Chirp 3 |
 
-預設清單不代表帳號一定有權使用；連線後會更新模型清單並顯示更新時間，實際轉錄仍受服務權限、配額與費率限制。不要在金鑰欄輸入其他服務的金鑰。模型與輸出能力可參閱 [Groq Speech-to-Text](https://console.groq.com/docs/speech-to-text) 與 [OpenAI 語音轉錄文件](https://developers.openai.com/api/docs/guides/speech-to-text)。
+在「服務 / 設定檔」選 Gemini，填入 **Gemini Developer API** 金鑰即可開始設定。選 TXT 時不要求逐字時間碼；選 SRT 時，程式呼叫 Files 與 Interactions API，依標點、停頓及時間範圍組成字幕，再把每個音檔分段的時間換算回原影音。為避免 Google 將長音訊截斷卻回報完成，自動分段會把單次請求限制在 30 分鐘以下（預設每段 10 分鐘）；Gemini 不重疊切片，不要求保存互動紀錄，且轉錄完成或出錯後都會嘗試刪除 Google 上的暫存音檔。字幕時間碼不齊時不拿 TXT 假造 SRT。Gemini 官方未明列台灣繁體華語辨識選項，程式會依現有中文輸出設定轉換文字，時間不變。
+
+這裡的 `text`／`json` 都只在本機產生 TXT，不另存原始 JSON；`srt`／`verbose_json` 則表示也需要時間碼輸出。預設清單不代表帳號一定有使用權限；測試連線只檢查端點或模型清單，不會用試錄音觸發轉錄。實際轉錄仍受服務的權限、配額及費率限制。請使用各服務自己的金鑰。參見 [Groq Speech-to-Text](https://console.groq.com/docs/speech-to-text)、[OpenAI 轉錄及停用時程](https://developers.openai.com/api/docs/deprecations) 與 [Gemini 音檔轉錄](https://ai.google.dev/gemini-api/docs/transcribe)。
 
 本機連線會先嘗試 `/health`，雲端服務則使用常見的 `/models` 路徑。若端點像 QwenASR 一樣由服務端固定載入模型，Web UI 會把模型選單固定為 `default（由端點配置）`。其他本機連接埠可建立自訂設定檔。
 
@@ -189,7 +197,7 @@ Groq Speech-to-Text 目前支援的回應格式為 `json`、`verbose_json`、`te
 - `一律分段`：適合已知有附件限制的端點。
 - `直接上傳`：適合本機 QwenASR 或確定可接收大檔案的服務。
 
-分段預設最長 10 分鐘、20 MB，切點前後會保留短暫重疊以減少斷字。程式會依序送出片段，遇到暫時性網路中斷、`429` 或常見 `5xx` 狀態時自動重試，再將各段時間戳換算回原始影音並合併成完整 TXT/SRT。成功後暫存音訊片段會刪除；`transcription_manifest.json` 會保留各段狀態與重試次數，但不包含 API key。
+分段預設最長 10 分鐘、20 MB，切點前後會保留短暫重疊以減少斷字。OpenAI 相容端點會依序送出片段，遇到暫時性網路中斷、`429` 或常見 `5xx` 狀態時自動重試，再將各段時間戳換算回原始影音並合併成完整 TXT/SRT。成功後暫存音訊片段會刪除；`transcription_manifest.json` 會保留各段狀態與重試次數，但不包含 API key。
 
 ### 金鑰與隱私
 

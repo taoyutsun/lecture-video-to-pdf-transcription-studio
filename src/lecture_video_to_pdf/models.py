@@ -50,6 +50,7 @@ class AsrOptions:
     compute_type: str = "auto"
     endpoint_base_url: str = ""
     api_key: str = ""
+    endpoint_provider: str = "custom"
     response_format: str = "verbose_json"
     endpoint_upload_strategy: EndpointUploadStrategy = "auto"
     endpoint_max_chunk_mb: int = 20

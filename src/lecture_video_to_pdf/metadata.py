@@ -3,7 +3,7 @@ from __future__ import annotations
 APP_NAME = "Lecture Video to PDF & Transcription Studio"
 APP_NAME_ZH = "課程影片轉講義 PDF 與逐字稿工具"
 APP_EXECUTABLE_NAME = "LectureVideo2PDF"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 
 AUTHOR_NAME = "Arthur Tao"
 AUTHOR_BLOG_URL = "https://taoyutsun.blogspot.com/"
@@ -32,6 +32,11 @@ OPENAI_ASR_MODELS = [
     "whisper-large-v3-turbo",
     "distil-whisper-large-v3-en",
     "whisper-1",
+    "gpt-transcribe",
+    "gpt-4o-transcribe-diarize",
+    "gpt-4o-transcribe",
+    "gpt-4o-mini-transcribe",
+    "gemini-3.5-transcribe",
     "default",
 ]
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -8,16 +9,21 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .gemini_asr import GEMINI_BASE_URL, GEMINI_DURATION_LIMIT, transcribe_gemini_file
+from .providers import TIMED_FORMATS, model_has_timestamps, validate_model_output
 from .models import AsrOptions, SlideFrame, TranscriptSegment
 from .remote_asr import (
+    TRANSCRIPTION_TIMEOUT,
     finalize_manifest,
     merge_chunk_segments,
     offset_chunk_segments,
     post_transcription_with_retry,
     prepare_audio_chunks,
+    probe_media_duration,
     remove_chunk_files,
     resolve_upload_strategy,
     update_manifest_chunk,
+    upload_size_limit,
 )
 from .utils import package_installed, prepare_cuda_runtime
 
@@ -30,12 +36,12 @@ SIMPLIFIED_CHINESE_VALUES = {"zh-cn", "zh-hans", "zh-hans-cn"}
 
 
 def _fmt_ts(seconds: float) -> str:
-    seconds = max(0.0, float(seconds))
-    hh = int(seconds // 3600)
-    mm = int((seconds % 3600) // 60)
-    ss = int(seconds % 60)
-    ms = int(round((seconds - int(seconds)) * 1000))
+    milliseconds = max(0, round(float(seconds) * 1000))
+    total_seconds, ms = divmod(milliseconds, 1000)
+    hh, remainder = divmod(total_seconds, 3600)
+    mm, ss = divmod(remainder, 60)
     return f"{hh:02d}:{mm:02d}:{ss:02d},{ms:03d}"
+
 
 
 def _normalized_language(value: str | None) -> str:
@@ -302,6 +308,7 @@ def _write_outputs(
     srt_text: str | None = None,
     write_slide_map: bool = True,
     write_srt: bool = True,
+    exact_cues: bool = False,
 ) -> dict[str, str]:
     transcript_path = output_dir / "transcript.txt"
     srt_path = output_dir / "transcript.srt"
@@ -309,7 +316,7 @@ def _write_outputs(
 
     transcript_path.write_text(_plain_text(segments, text), encoding="utf-8")
     if srt_text is None:
-        srt_text = _segments_to_srt(segments) if segments else ""
+        srt_text = (_segments_to_plain_srt(segments) if exact_cues else _segments_to_srt(segments)) if write_srt and segments else ""
     else:
         srt_text = _compact_srt_text(srt_text)
     outputs = {
@@ -328,15 +335,11 @@ def _parse_openai_segments(payload: dict[str, Any]) -> list[TranscriptSegment]:
     parsed: list[TranscriptSegment] = []
     for seg in payload.get("segments", []) or []:
         try:
-            parsed.append(
-                TranscriptSegment(
-                    start=float(seg.get("start", 0.0)),
-                    end=float(seg.get("end", seg.get("start", 0.0))),
-                    text=str(seg.get("text", "")).strip(),
-                    speaker=seg.get("speaker"),
-                )
-            )
-        except Exception:
+            start, end = float(seg["start"]), float(seg["end"])
+            text = str(seg.get("text", "")).strip()
+            if text and math.isfinite(start) and math.isfinite(end) and 0 <= start < end:
+                parsed.append(TranscriptSegment(start, end, text, speaker=seg.get("speaker")))
+        except (ValueError, TypeError, KeyError, AttributeError):
             continue
     return parsed
 
@@ -355,15 +358,23 @@ def _is_groq_endpoint(base_url: str) -> bool:
 
 
 def _text_only_model(options: AsrOptions) -> bool:
-    return urlsplit(options.endpoint_base_url).hostname == "api.openai.com" and options.model in {
-        "gpt-4o-transcribe", "gpt-4o-mini-transcribe",
-    }
+    return not model_has_timestamps(options.endpoint_provider, options.model, options.endpoint_base_url)
+
+
+def _timed_output(options: AsrOptions) -> bool:
+    return options.response_format in TIMED_FORMATS
+
+
+def _is_official_openai(options: AsrOptions) -> bool:
+    return urlsplit(options.endpoint_base_url).hostname == "api.openai.com"
 
 
 def _request_response_format(options: AsrOptions) -> str:
     if _text_only_model(options):
         return "json"
     requested = options.response_format or "verbose_json"
+    if _is_official_openai(options) and options.model == "gpt-4o-transcribe-diarize":
+        return "diarized_json" if _timed_output(options) else "json"
     if _is_groq_endpoint(options.endpoint_base_url) and requested not in GROQ_RESPONSE_FORMATS:
         return "verbose_json"
     return requested
@@ -375,9 +386,16 @@ def _openai_transcription_data(options: AsrOptions) -> dict[str, str]:
         "response_format": _request_response_format(options),
     }
     language = _asr_request_language(options.language)
-    if language:
+    if language and not (_is_official_openai(options) and options.model == "gpt-transcribe"):
         data["language"] = language
+    if _is_official_openai(options) and options.model == "gpt-4o-transcribe-diarize":
+        data["chunking_strategy"] = "auto"
     return data
+
+
+def _require_timed_segments(segments: list[TranscriptSegment], text: str) -> None:
+    if not segments and text.strip():
+        raise RuntimeError("The endpoint returned no valid transcription timestamps. No SRT was written.")
 
 
 def _response_error_detail(response: httpx.Response) -> str:
@@ -528,6 +546,8 @@ def _parse_openai_response(
     elif options.response_format == "srt" or "-->" in text:
         srt_text = _convert_chinese_text(text, options.language)
         segments = _parse_srt_segments(srt_text)
+    else:
+        text = _convert_chinese_text(text, options.language)
     return segments, text, srt_text
 
 
@@ -553,14 +573,16 @@ def _run_openai_direct(
     )
     _raise_for_openai_response(response)
     segments, text, srt_text = _parse_openai_response(response, options)
+    if _timed_output(options):
+        _require_timed_segments(segments, text)
     outputs = _write_outputs(
         output_dir,
         slides,
-        segments,
+        segments if _timed_output(options) else [],
         text=text,
         srt_text=srt_text,
         write_slide_map=write_slide_map,
-        write_srt=not _text_only_model(options),
+        write_srt=_timed_output(options) and bool(segments),
     )
     if _text_only_model(options):
         return {**outputs, "warnings": ["此模型不提供字幕時間戳，已輸出 TXT，未產生 SRT 或投影片時間對照。"]}
@@ -581,8 +603,9 @@ def _run_openai_chunked(
     url = _transcription_url(options.endpoint_base_url)
     headers = {"Authorization": f"Bearer {options.api_key}"} if options.api_key else {}
     data = _openai_transcription_data(options)
-    data["response_format"] = "json" if _text_only_model(options) else "verbose_json"
-    chunk_kwargs = {"overlap_seconds": 0.0} if _text_only_model(options) else {}
+    timed = _timed_output(options)
+    data["response_format"] = ("diarized_json" if data["response_format"] == "diarized_json" else "verbose_json") if timed else "json"
+    chunk_kwargs = {} if timed else {"overlap_seconds": 0.0}
     chunks, chunk_dir, manifest_path = prepare_audio_chunks(video_path, output_dir, options, progress, **chunk_kwargs)
     collected: list[TranscriptSegment] = []
     texts: list[str] = []
@@ -606,10 +629,15 @@ def _run_openai_chunked(
                 segments, text, srt_text = _parse_openai_response(response, options)
                 if not segments and srt_text:
                     segments = _parse_srt_segments(srt_text)
-                if _text_only_model(options):
-                    texts.append(text)
+                if timed:
+                    _require_timed_segments(segments, text)
+                    if data["response_format"] == "diarized_json":
+                        for segment in segments:
+                            if segment.speaker:
+                                segment.speaker = f"{chunk.index}/{segment.speaker}"
+                    collected.extend(offset_chunk_segments(segments, chunk))
                 else:
-                    collected.extend(offset_chunk_segments(segments, chunk, fallback_text=text))
+                    texts.append(text)
                 update_manifest_chunk(manifest_path, chunk.index, "completed", attempts)
             except Exception as exc:
                 detail = str(exc).replace(options.api_key, "[redacted]") if options.api_key else str(exc)
@@ -623,12 +651,12 @@ def _run_openai_chunked(
             merged,
             text="\n".join(texts),
             write_slide_map=write_slide_map,
-            write_srt=not _text_only_model(options),
+            write_srt=timed and bool(merged),
         )
         outputs["transcription_manifest_path"] = str(manifest_path)
         if _text_only_model(options):
             warnings.append("此模型不提供字幕時間戳，已彙整各段 TXT，未產生 SRT 或投影片時間對照。")
-        elif not merged:
+        elif timed and not merged:
             warnings.append("Cloud ASR returned no transcript segments.")
         finalize_manifest(manifest_path, completed=True, chunks_removed=False)
         remove_chunk_files(chunk_dir)
@@ -636,6 +664,72 @@ def _run_openai_chunked(
         return {**outputs, "warnings": warnings}
     except Exception:
         finalize_manifest(manifest_path, completed=False, chunks_removed=False)
+        raise
+
+
+def run_gemini(
+    media: Path, output: Path, options: AsrOptions, slides: list[SlideFrame], progress,
+    write_slide_map: bool,
+) -> dict:
+    timed = _timed_output(options)
+    duration = probe_media_duration(media)
+    if duration <= 0:
+        raise ValueError("The media has no usable audio duration.")
+    over_cap = duration >= GEMINI_DURATION_LIMIT or media.stat().st_size > upload_size_limit(options)
+    strategy = options.endpoint_upload_strategy
+    if strategy == "direct" and over_cap:
+        raise ValueError("The media exceeds the safe Gemini request size/duration; choose Auto or Chunked.")
+    parts = None
+    manifest = None
+    if strategy == "chunked" or over_cap or media.suffix.lower() not in {".m4a", ".flac", ".wav", ".mp3", ".ogg", ".opus", ".aac"}:
+        parts, chunk_dir, manifest = prepare_audio_chunks(
+            media, output, options, progress, overlap_seconds=0.0,
+            max_duration_seconds=GEMINI_DURATION_LIMIT - 1,
+        )
+    segments: list[TranscriptSegment] = []
+    texts: list[str] = []
+    warnings: list[str] = []
+    try:
+        with httpx.Client(timeout=TRANSCRIPTION_TIMEOUT, follow_redirects=False) as client:
+            for idx, part in enumerate(parts or [None], 1):
+                label = f"{idx}/{len(parts) if parts else 1}"
+                progress(0.84 + (idx / len(parts or [None])) * 0.11, f"Gemini audio transcription {label}")
+                try:
+                    text, cues, notes = transcribe_gemini_file(
+                        client, part.path if part else media, options,
+                        part.media_end - part.media_start if part else duration, timed=timed,
+                    )
+                    if part:
+                        for cue in cues:
+                            cue.start += part.media_start
+                            cue.end += part.media_start
+                    segments.extend(cues)
+                    texts.append(text)
+                    warnings.extend(notes)
+                    if manifest is not None:
+                        update_manifest_chunk(manifest, part.index, "completed", 1)
+                except Exception as exc:
+                    if manifest is not None:
+                        detail = str(exc).replace(options.api_key, "[redacted]") if options.api_key else str(exc)
+                        update_manifest_chunk(manifest, part.index, "failed", 1, detail)
+                    raise
+        text = _convert_chinese_text("\n".join(texts), options.language)
+        segments = _convert_chinese_segments(segments, options.language)
+        outputs = _write_outputs(output, slides, segments, text=text, write_slide_map=write_slide_map,
+                                 write_srt=timed and bool(segments), exact_cues=True)
+        # Keep the verbatim top-level text even when captions are regrouped from word metadata.
+        Path(outputs["transcript_path"]).write_text(text.strip() + "\n" if text.strip() else "", encoding="utf-8")
+        if timed and not segments:
+            warnings.append("Gemini returned no timed speech; no SRT was written.")
+        if manifest is not None:
+            outputs["transcription_manifest_path"] = str(manifest)
+            finalize_manifest(manifest, completed=True, chunks_removed=False)
+            remove_chunk_files(chunk_dir)
+            finalize_manifest(manifest, completed=True, chunks_removed=not chunk_dir.exists())
+        return {**outputs, "warnings": list(dict.fromkeys(warnings))}
+    except Exception:
+        if manifest is not None:
+            finalize_manifest(manifest, completed=False, chunks_removed=False)
         raise
 
 
@@ -650,6 +744,10 @@ def run_openai_compatible(
     if not options.endpoint_base_url:
         raise ValueError("OpenAI-compatible ASR endpoint is empty.")
     try:
+        provider = "gemini" if options.endpoint_base_url.rstrip("/") == GEMINI_BASE_URL else options.endpoint_provider
+        validate_model_output(provider, options.model, options.endpoint_base_url, options.response_format)
+        if provider == "gemini":
+            return run_gemini(video_path, output_dir, options, slides, progress, write_slide_map)
         strategy = resolve_upload_strategy(video_path, options)
         if strategy == "chunked":
             return _run_openai_chunked(video_path, output_dir, options, slides, progress, write_slide_map)

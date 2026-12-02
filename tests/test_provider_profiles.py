@@ -134,7 +134,7 @@ class ProfileTests(ProfileFixture, unittest.TestCase):
 
     def test_text_only_models_reject_srt_setting(self):
         with self.assertRaises(ValueError):
-            self.store.save({**default_settings("openai"), "model": "gpt-4o-transcribe"})
+            self.store.save({**default_settings("openai"), "model": "gpt-4o-transcribe", "response_format": "srt"})
         self.store.save({**default_settings("openai"), "model": "gpt-4o-transcribe", "response_format": "text"})
 
     def test_custom_qwen_port_keeps_server_managed_model(self):
