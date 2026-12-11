@@ -41,8 +41,8 @@ py -3.10 -m venv .venv
 
 Release 提供兩種 Windows portable 壓縮檔：
 
-- `LectureVideo2PDF-v0.4.0-windows-x64.zip`：標準版，適合大多數使用者；支援 PDF 擷取、OpenAI-compatible endpoint、以及 `faster-whisper` CPU 轉錄。
-- `LectureVideo2PDF-v0.4.0-windows-x64-cuda.zip`：CUDA GPU 版，內建 CUDA 12 runtime，適合想用 NVIDIA GPU 加速本機 `faster-whisper` 的使用者；檔案明顯較大。
+- `LectureVideo2PDF-v0.4.1-windows-x64.zip`：標準版，適合大多數使用者；支援 PDF 擷取、OpenAI-compatible endpoint、以及 `faster-whisper` CPU 轉錄。
+- `LectureVideo2PDF-v0.4.1-windows-x64-cuda.zip`：CUDA GPU 版，內建 CUDA 12 runtime，適合想用 NVIDIA GPU 加速本機 `faster-whisper` 的使用者；檔案明顯較大。
 
 下載後解壓縮，進入解壓縮出的 `LectureVideo2PDF` 資料夾，直接雙擊 `LectureVideo2PDF.exe` 即可啟動 Web UI。
 
@@ -138,7 +138,7 @@ PDF 擷取不需要 ASR。Windows portable 標準版會內建 `faster-whisper` C
 
 裝置使用 `auto` 時會優先使用可用的 GPU。若選擇 `cuda` 或 `auto` 嘗試 GPU，但 CUDA runtime 無法載入，工具會先嘗試加入可用的 CUDA 12 DLL 目錄；只有 GPU 載入實際失敗時，才會自動退回 CPU/int8 轉錄並在結果區顯示提醒。
 
-若電腦有 NVIDIA GPU，但標準 portable 版無法載入 CUDA 12 runtime，請改用 `LectureVideo2PDF-v0.4.0-windows-x64-cuda.zip`。Source/dev 模式的 Web UI 會在 **faster-whisper** 設定區顯示「CUDA GPU 加速依賴」；使用者可勾選允許安裝，讓程式在開始轉換前背景安裝 GPU runtime。這些套件體積較大，因此不會在未確認時自動安裝。Portable release 不會在執行時安裝 CUDA runtime Python 套件；若要自行重新打包 GPU 版 portable，可在 source/dev 模式安裝依賴後執行 `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`。打包不會覆蓋已有輸出；重建時請指定新的 `-DistPath`。
+若電腦有 NVIDIA GPU，但標準 portable 版無法載入 CUDA 12 runtime，請改用 `LectureVideo2PDF-v0.4.1-windows-x64-cuda.zip`。Source/dev 模式的 Web UI 會在 **faster-whisper** 設定區顯示「CUDA GPU 加速依賴」；使用者可勾選允許安裝，讓程式在開始轉換前背景安裝 GPU runtime。這些套件體積較大，因此不會在未確認時自動安裝。Portable release 不會在執行時安裝 CUDA runtime Python 套件；若要自行重新打包 GPU 版 portable，可在 source/dev 模式安裝依賴後執行 `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`。打包不會覆蓋已有輸出；重建時請指定新的 `-DistPath`。
 
 手動安裝 CUDA runtime 依賴：
 
@@ -176,9 +176,11 @@ v0.3.0 的 source/dev 與免安裝版皆提供服務設定檔：
 | OpenAI：`gpt-transcribe`（新設定預設） | 僅 TXT，不會產生 SRT 或投影片時間對照 |
 | OpenAI：`whisper-1`、`gpt-4o-transcribe-diarize` | TXT 與時間碼 SRT；OpenAI 預定於 **2027-02-26** 停用 |
 | OpenAI：`gpt-4o-transcribe`、`gpt-4o-mini-transcribe` | 僅 TXT；同日預定停用 |
-| Gemini：`gemini-3.5-transcribe` | TXT 或以 Google 的原始逐字時間碼組成 SRT；不需要 Google Cloud Speech-to-Text／Chirp 3 |
+| Gemini：`gemini-transcribe-1`（新設定檔預設）、`gemini-3.5-transcribe`（舊版／相容用） | TXT 或以 Google 的逐詞時間戳組成 SRT；舊設定檔保留已選的模型，不需要 Google Cloud Speech-to-Text／Chirp 3 |
 
-在「服務 / 設定檔」選 Gemini，填入 **Gemini Developer API** 金鑰即可開始設定。選 TXT 時不要求逐字時間碼；選 SRT 時，程式呼叫 Files 與 Interactions API，依標點、停頓及時間範圍組成字幕，再把每個音檔分段的時間換算回原影音。為避免 Google 將長音訊截斷卻回報完成，自動分段會把單次請求限制在 30 分鐘以下（預設每段 10 分鐘）；Gemini 不重疊切片，不要求保存互動紀錄，且轉錄完成或出錯後都會嘗試刪除 Google 上的暫存音檔。字幕時間碼不齊時不拿 TXT 假造 SRT。Gemini 官方未明列台灣繁體華語辨識選項，程式會依現有中文輸出設定轉換文字，時間不變。
+Google 新模型支援最長 8 小時的逐詞時間戳。Lecture Studio 目前採同步 API，將新版每次請求限制在 60 分鐘；舊版含時間戳時為 30 分鐘。「自動」會按檔案大小及長度分段，並把各段時間戳換回原音檔時間軸。建議長檔用「自動」。
+
+在「服務 / 設定檔」選 Gemini，填入 **Gemini Developer API** 金鑰即可開始設定。選 TXT 時不要求逐字時間碼；選 SRT 時，程式呼叫 Files 與 Interactions API，依標點、停頓及時間範圍組成字幕，再把每個音檔分段的時間換算回原影音。自動分段預設每段 10 分鐘；Gemini 不重疊切片，不要求保存互動紀錄，且轉錄完成或出錯後都會嘗試刪除 Google 上的暫存音檔。字幕時間碼不齊時不拿 TXT 假造 SRT。Gemini 官方未明列台灣繁體華語辨識選項，程式會依現有中文輸出設定轉換文字，時間不變。
 
 這裡的 `text`／`json` 都只在本機產生 TXT，不另存原始 JSON；`srt`／`verbose_json` 則表示也需要時間碼輸出。預設清單不代表帳號一定有使用權限；測試連線只檢查端點或模型清單，不會用試錄音觸發轉錄。實際轉錄仍受服務的權限、配額及費率限制。請使用各服務自己的金鑰。參見 [Groq Speech-to-Text](https://console.groq.com/docs/speech-to-text)、[OpenAI 轉錄及停用時程](https://developers.openai.com/api/docs/deprecations) 與 [Gemini 音檔轉錄](https://ai.google.dev/gemini-api/docs/transcribe)。
 

@@ -69,6 +69,7 @@ class JobRequest(BaseModel):
 
 class EndpointTestRequest(BaseModel):
     base_url: str
+    model: str | None = Field(default=None, max_length=256)
     api_key: str = ""
     profile_id: str | None = None
     use_saved_key: bool = False
@@ -288,7 +289,11 @@ def create_app(profile_store: ProviderProfiles | None = None) -> FastAPI:
     @app.post("/api/test-openai-endpoint")
     def test_endpoint(req: EndpointTestRequest):
         endpoint, key, profile = credentials(req.profile_id, req.base_url, req.api_key, req.use_saved_key)
-        result = test_gemini_endpoint(endpoint, key) if endpoint == GEMINI_BASE_URL else test_openai_compatible_endpoint(endpoint, key)
+        if endpoint == GEMINI_BASE_URL:
+            model = req.model or (profile or {}).get("model")
+            result = test_gemini_endpoint(endpoint, key, model) if model else test_gemini_endpoint(endpoint, key)
+        else:
+            result = test_openai_compatible_endpoint(endpoint, key)
         if key:
             result["message"] = str(result.get("message", "")).replace(key, "[redacted]")
         if result.get("ok") and profile:

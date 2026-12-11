@@ -329,7 +329,8 @@ function modelDisplayLabel(profile, model) {
   const cap = endpointCapability(profile, model);
   const outputs = cap.timestamps === true ? "支援 SRT" : cap.timestamps === false ? "僅 TXT" : "時間戳依端點";
   const retirement = cap.deprecated_on ? `；預定停用 ${cap.deprecated_on}` : "";
-  return `${model}（${outputs}${retirement}）`;
+  const legacy = cap.legacy ? "；舊版／相容用" : "";
+  return `${model}（${outputs}${legacy}${retirement}）`;
 }
 
 function setResponseFormatOptions() {
@@ -344,7 +345,11 @@ function setResponseFormatOptions() {
   renderModelStatus();
   const notes = [];
   if (cap.timestamps === false) notes.push("此模型無字幕時間碼，僅輸出 TXT，不產生投影片時間對照。");
-  if (profile.provider === "gemini") notes.push("Gemini 以逐字時間碼產生 SRT。長檔自動分段，30 分鐘以上請勿選直接上傳。");
+  if (profile.provider === "gemini") {
+    const timed = ["srt", "verbose_json"].includes($("responseFormat").value);
+    const limit = timed ? cap.max_direct_timed_minutes : 60;
+    if (limit) notes.push(`Gemini 以逐字時間碼產生 SRT。直接上傳上限 ${limit} 分鐘；超過時間或檔案大小限制時請選「自動」。`);
+  }
   if (cap.deprecated_on) notes.push(`OpenAI 預定於 ${cap.deprecated_on} 停用此模型。`);
   if (notes.length) $("modelStatus").textContent += `。 ${notes.join(" ")}`;
 }
@@ -726,7 +731,7 @@ async function testEndpoint() {
   $("endpointStatus").textContent = "測試中";
   const data = await requestJson("/api/test-openai-endpoint", {
     base_url: $("endpointBaseUrl").value.trim(), api_key: $("apiKey").value,
-    profile_id: selectedId, use_saved_key: Boolean(state.activeProfile.has_key) && !$("apiKey").value,
+    profile_id: selectedId, model: selectedModel, use_saved_key: Boolean(state.activeProfile.has_key) && !$("apiKey").value,
   });
   if (state.activeProfile.id !== selectedId) return;
   const managedModelNote = data.server_managed_model ? "；此端點使用服務端已載入模型，模型選單固定為 default" : "";

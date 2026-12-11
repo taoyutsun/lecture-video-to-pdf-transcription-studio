@@ -12,12 +12,19 @@ from urllib.parse import urlsplit
 import httpx
 
 from .models import TranscriptSegment
-from .remote_asr import TRANSCRIPTION_TIMEOUT
 
 GEMINI_HOST = "generativelanguage.googleapis.com"
 GEMINI_BASE_URL = f"https://{GEMINI_HOST}/v1beta"
-GEMINI_TRANSCRIBE = "gemini-3.5-transcribe"
-GEMINI_DURATION_LIMIT = 30 * 60
+GEMINI_TRANSCRIBE = "gemini-transcribe-1"
+GEMINI_TRANSCRIBE_LEGACY = "gemini-3.5-transcribe"
+GEMINI_TRANSCRIBE_MODELS = (GEMINI_TRANSCRIBE, GEMINI_TRANSCRIBE_LEGACY)
+
+
+def gemini_request_limit(model: str, timed: bool) -> int:
+    """Bound synchronous requests; longer files use the existing local chunker."""
+    if model not in GEMINI_TRANSCRIBE_MODELS:
+        raise ValueError("Unsupported Gemini transcription model.")
+    return 30 * 60 if model == GEMINI_TRANSCRIBE_LEGACY and timed else 60 * 60
 FILE_NAME_RE = re.compile(r"files/[A-Za-z0-9_-]+")
 CJK = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 PUNCT = re.compile(r"^[,.;:!?%，。！？；：、)\]」』）”’]+$")
@@ -51,13 +58,15 @@ def _payload(response: httpx.Response, operation: str) -> dict[str, Any]:
     return data
 
 
-def test_gemini_endpoint(base_url: str, key: str) -> dict[str, Any]:
+def test_gemini_endpoint(base_url: str, key: str, model: str = GEMINI_TRANSCRIBE) -> dict[str, Any]:
     if base_url != GEMINI_BASE_URL or not key:
         return {"ok": False, "message": "Gemini requires its official endpoint and a Gemini API key.", "models": []}
+    if model not in GEMINI_TRANSCRIBE_MODELS:
+        return {"ok": False, "message": "Unsupported Gemini transcription model.", "models": []}
     try:
         with httpx.Client(timeout=8, follow_redirects=False) as client:
-            _raise(client.get(f"{base_url}/models/{GEMINI_TRANSCRIBE}", headers={"x-goog-api-key": key}), "model lookup")
-        return {"ok": True, "message": "Gemini model lookup succeeded (no test audio uploaded).", "models": [GEMINI_TRANSCRIBE]}
+            _raise(client.get(f"{base_url}/models/{model}", headers={"x-goog-api-key": key}), "model lookup")
+        return {"ok": True, "message": "Gemini model lookup succeeded (no test audio uploaded).", "models": [model]}
     except (RuntimeError, httpx.HTTPError) as exc:
         return {"ok": False, "message": str(exc).replace(key, "[redacted]"), "models": []}
 
@@ -149,10 +158,11 @@ def transcribe_gemini_file(
     client: httpx.Client, path: Path, options, duration: float, *, timed: bool,
 ) -> tuple[str, list[TranscriptSegment], list[str]]:
     base = options.endpoint_base_url.rstrip("/")
-    if base != GEMINI_BASE_URL or options.model != GEMINI_TRANSCRIBE or not options.api_key:
+    if base != GEMINI_BASE_URL or options.model not in GEMINI_TRANSCRIBE_MODELS or not options.api_key:
         raise ValueError("Gemini transcription requires the Gemini profile, a valid model, and an API key.")
-    if duration > GEMINI_DURATION_LIMIT:
-        raise ValueError("Gemini timestamp mode requires chunks of 30 minutes or less.")
+    limit = gemini_request_limit(options.model, timed)
+    if duration > limit:
+        raise ValueError(f"Gemini synchronous requests in Lecture Studio are limited to {limit // 60} minutes.")
     auth = {"x-goog-api-key": options.api_key}
     length = str(path.stat().st_size)
     mime = _mime(path)
@@ -196,9 +206,10 @@ def transcribe_gemini_file(
             code = LANGUAGE_CODES.get("zh" if lang.startswith("zh") else lang)
             if code:
                 config["language_codes"] = [code]
+        audio_input = {"type": "audio", "uri": uri, "mime_type": mime}
         result = _payload(client.post(
             f"{base}/interactions", headers=auth,
-            json={"model": f"models/{options.model}", "store": False, "input": [{"type": "file", "file_uri": uri}],
+            json={"model": options.model, "store": False, "input": [audio_input],
                   "generation_config": {"transcription_config": config}},
         ), "transcription")
         text, segments = parse_interaction(result, timed, duration)

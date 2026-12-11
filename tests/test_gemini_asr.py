@@ -14,7 +14,7 @@ from lecture_video_to_pdf.asr import (
     _run_openai_chunked,
     run_openai_compatible,
 )
-from lecture_video_to_pdf.gemini_asr import GEMINI_BASE_URL, GEMINI_TRANSCRIBE, parse_interaction, transcribe_gemini_file
+from lecture_video_to_pdf.gemini_asr import GEMINI_BASE_URL, GEMINI_TRANSCRIBE, GEMINI_TRANSCRIBE_LEGACY, gemini_request_limit, parse_interaction, transcribe_gemini_file
 from lecture_video_to_pdf.models import AsrOptions
 from lecture_video_to_pdf.providers import ProviderProfiles, default_settings
 from lecture_video_to_pdf.remote_asr import AudioChunk
@@ -56,6 +56,11 @@ class GeminiTranscriptTests(unittest.TestCase):
         self.assertEqual(parse_interaction(interaction(words=[]), timed=False, duration=4)[0], "你好 OpenAI。")
 
     def test_resumable_upload_interaction_and_cleanup(self):
+        for model in (GEMINI_TRANSCRIBE, GEMINI_TRANSCRIBE_LEGACY):
+            with self.subTest(model=model):
+                self.check_resumable_upload(model)
+
+    def check_resumable_upload(self, model):
         trace = []
 
         def handle(req):
@@ -74,10 +79,12 @@ class GeminiTranscriptTests(unittest.TestCase):
                 self.assertEqual(req.headers["x-goog-api-key"], "test-secret-only")
                 payload = json.loads(req.content)
                 self.assertIs(payload["store"], False)
-                self.assertEqual(payload["model"], f"models/{GEMINI_TRANSCRIBE}")
+                self.assertEqual(payload["model"], model)
                 self.assertEqual(payload["generation_config"]["transcription_config"]["mode"],
                                  {"type": "verbatim", "timestamp_granularities": ["word"]})
-                self.assertEqual(payload["input"], [{"type": "file", "file_uri": GEMINI_BASE_URL + "/files/test01"}])
+                uri = GEMINI_BASE_URL + "/files/test01"
+                expected_input = {"type": "audio", "uri": uri, "mime_type": "audio/flac"}
+                self.assertEqual(payload["input"], [expected_input])
                 return httpx.Response(200, json=interaction())
             if req.url.path == "/v1beta/files/test01" and req.method == "DELETE":
                 return httpx.Response(204)
@@ -86,7 +93,7 @@ class GeminiTranscriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, httpx.Client(transport=httpx.MockTransport(handle)) as client:
             path = Path(tmp) / "test.flac"
             path.write_bytes(b"fixture audio")
-            text, segments, warnings = transcribe_gemini_file(client, path, self.options(), 4, timed=True)
+            text, segments, warnings = transcribe_gemini_file(client, path, self.options(model=model), 4, timed=True)
             self.assertEqual(text, "你好 OpenAI。")
             self.assertEqual(len(segments), 2)
             self.assertEqual(warnings, [])
@@ -137,7 +144,7 @@ class GeminiTranscriptTests(unittest.TestCase):
                     patch("lecture_video_to_pdf.asr.prepare_audio_chunks", return_value=(chunks, chunks_dir, manifest)) as prepare, \
                     patch("lecture_video_to_pdf.asr.transcribe_gemini_file",
                           side_effect=lambda *a, **k: (*parse_interaction(interaction(), True, 4), [])):
-                result = run_openai_compatible(path, output, self.options(), [], lambda *_: None, False)
+                result = run_openai_compatible(path, output, self.options(model=GEMINI_TRANSCRIBE_LEGACY), [], lambda *_: None, False)
                 srt = Path(result["transcript_srt_path"]).read_text(encoding="utf-8")
                 self.assertIn("00:00:00,200 --> 00:00:01,500", srt)
                 self.assertIn("00:16:40,200 --> 00:16:41,500", srt)
@@ -145,7 +152,38 @@ class GeminiTranscriptTests(unittest.TestCase):
                 self.assertEqual(prepare.call_args.kwargs["overlap_seconds"], 0)
                 self.assertTrue(json.loads(manifest.read_text(encoding="utf-8"))["completed"])
                 with self.assertRaisesRegex(RuntimeError, "choose Auto or Chunked"):
-                    run_openai_compatible(path, output, self.options(endpoint_upload_strategy="direct"), [], lambda *_: None, False)
+                    run_openai_compatible(path, output, self.options(model=GEMINI_TRANSCRIBE_LEGACY, endpoint_upload_strategy="direct"), [], lambda *_: None, False)
+
+
+    def test_new_default_and_legacy_selection(self):
+        self.assertEqual(default_settings("gemini")["model"], GEMINI_TRANSCRIBE)
+        self.assertEqual(gemini_request_limit(GEMINI_TRANSCRIBE, True), 3600)
+        self.assertEqual(gemini_request_limit(GEMINI_TRANSCRIBE_LEGACY, True), 1800)
+        self.assertEqual(gemini_request_limit(GEMINI_TRANSCRIBE_LEGACY, False), 3600)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preferences.json"
+            path.write_text(json.dumps({"version": 1, "active_profile": "gemini", "profiles": {
+                "gemini": {"model": GEMINI_TRANSCRIBE_LEGACY, "models": [GEMINI_TRANSCRIBE_LEGACY]}
+            }}), encoding="utf-8")
+            profile = next(x for x in ProviderProfiles(path).snapshot()["profiles"] if x["id"] == "gemini")
+            self.assertEqual(profile["model"], GEMINI_TRANSCRIBE_LEGACY)
+            self.assertEqual(profile["models"], [GEMINI_TRANSCRIBE, GEMINI_TRANSCRIBE_LEGACY])
+            self.assertTrue(profile["model_capabilities"][GEMINI_TRANSCRIBE_LEGACY]["legacy"])
+
+    def test_new_model_writes_direct_cue_past_old_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            audio = output / "lecture.flac"
+            audio.touch()
+            words = [{"type": "word_info", "text": "End", "start_offset": "1861.0s", "end_offset": "1862.0s"}]
+            valid = (*parse_interaction(interaction("End", words), True, 1863), [])
+            with patch("lecture_video_to_pdf.asr.probe_media_duration", return_value=1863), \
+                    patch("lecture_video_to_pdf.asr.transcribe_gemini_file", return_value=valid) as send, \
+                    patch("lecture_video_to_pdf.asr.prepare_audio_chunks") as chunk:
+                result = run_openai_compatible(audio, output, self.options(), [], lambda *_: None, False)
+                chunk.assert_not_called()
+                self.assertEqual(send.call_args.args[3], 1863)
+                self.assertIn("00:31:01,000 --> 00:31:02,000", Path(result["transcript_srt_path"]).read_text(encoding="utf-8"))
 
 
 class OpenAIOutputTests(unittest.TestCase):

@@ -42,8 +42,8 @@ By default, open `http://127.0.0.1:8787/`. If that port is already in use, choos
 
 The release provides two Windows portable archives:
 
-- `LectureVideo2PDF-v0.4.0-windows-x64.zip`: standard build for most users; supports PDF extraction, OpenAI-compatible endpoints, and `faster-whisper` CPU transcription.
-- `LectureVideo2PDF-v0.4.0-windows-x64-cuda.zip`: CUDA GPU build with CUDA 12 runtime bundled, for users who want NVIDIA GPU acceleration with local `faster-whisper`; this archive is significantly larger.
+- `LectureVideo2PDF-v0.4.1-windows-x64.zip`: standard build for most users; supports PDF extraction, OpenAI-compatible endpoints, and `faster-whisper` CPU transcription.
+- `LectureVideo2PDF-v0.4.1-windows-x64-cuda.zip`: CUDA GPU build with CUDA 12 runtime bundled, for users who want NVIDIA GPU acceleration with local `faster-whisper`; this archive is significantly larger.
 
 Download and extract the archive, open the extracted `LectureVideo2PDF` folder, then double-click `LectureVideo2PDF.exe` to start the Web UI.
 
@@ -139,7 +139,7 @@ Common models:
 
 When the device is set to `auto`, the tool prefers a usable GPU. If `cuda` is selected, or `auto` chooses GPU, the tool first tries to add available CUDA 12 DLL directories before loading `faster-whisper`. It falls back to CPU/int8 only after GPU loading actually fails, and reports the reason in the result warning.
 
-If the computer has an NVIDIA GPU but the standard portable build cannot load CUDA 12 runtime, use `LectureVideo2PDF-v0.4.0-windows-x64-cuda.zip`. In source/dev mode, the Web UI shows a **CUDA GPU acceleration dependencies** block under **faster-whisper** settings. Users can explicitly allow installation, and the tool will install GPU runtime dependencies in the background before conversion. These packages are large, so the tool never installs them without confirmation. Portable releases do not install CUDA runtime Python packages at runtime; to rebuild a GPU portable package yourself, install the dependencies in source/dev mode and run `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`. Builds do not overwrite existing output; choose a fresh `-DistPath` when rebuilding.
+If the computer has an NVIDIA GPU but the standard portable build cannot load CUDA 12 runtime, use `LectureVideo2PDF-v0.4.1-windows-x64-cuda.zip`. In source/dev mode, the Web UI shows a **CUDA GPU acceleration dependencies** block under **faster-whisper** settings. Users can explicitly allow installation, and the tool will install GPU runtime dependencies in the background before conversion. These packages are large, so the tool never installs them without confirmation. Portable releases do not install CUDA runtime Python packages at runtime; to rebuild a GPU portable package yourself, install the dependencies in source/dev mode and run `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`. Builds do not overwrite existing output; choose a fresh `-DistPath` when rebuilding.
 
 Manual CUDA runtime install:
 
@@ -170,9 +170,11 @@ Provider profiles are available in both source/dev and portable editions from v0
 | OpenAI: `gpt-transcribe` (default for new profiles) | TXT only; no SRT or slide-time mapping |
 | OpenAI: `whisper-1`, `gpt-4o-transcribe-diarize` | TXT and timestamped SRT; OpenAI schedules shutdown for **2027-02-26** |
 | OpenAI: `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` | TXT only; same scheduled shutdown |
-| Gemini: `gemini-3.5-transcribe` | TXT or SRT built from Google's native word offsets; not Cloud Speech-to-Text / Chirp 3 |
+| Gemini: `gemini-transcribe-1` (default for new profiles), `gemini-3.5-transcribe` (legacy / compatibility) | TXT or SRT built from Google's native word offsets. Existing profiles retain their selected model. No Cloud Speech-to-Text / Chirp 3 required. |
 
-Select Gemini and enter your **Gemini Developer API** key. TXT mode does not request word timing. SRT mode uses the Files and Interactions APIs, groups word offsets into subtitle cues, and adds each chunk's offset on the original media timeline. To avoid Google's silent truncation, automatic mode keeps each request under 30 minutes (default chunk: 10 minutes). Gemini chunks do not overlap; the tool requests non-stored interactions and attempts to delete temporary Google uploads after each request. If timestamped speech is requested and the endpoint returns text but no timecodes, the tool fails instead of making up SRT timings. Google's transcription language list does not explicitly name Taiwanese Traditional Mandarin; existing Chinese conversion settings change the text, not its timing.
+Google's new model supports word timings for up to 8 hours. Lecture Studio uses synchronous calls capped at 60 minutes per request for the new model, and 30 minutes for timed output with the older model. Auto mode splits by size or duration and places subtitles on the original timeline. Use Auto for long files.
+
+Select Gemini and enter your **Gemini Developer API** key. TXT mode does not request word timing. SRT mode uses the Files and Interactions APIs, groups word offsets into subtitle cues, and adds each chunk's offset on the original media timeline. When splitting is needed, Auto mode defaults to 10-minute chunks. Gemini chunks do not overlap; the tool requests non-stored interactions and attempts to delete temporary Google uploads after each request. If timestamped speech is requested and the endpoint returns text but no timecodes, the tool fails instead of making up SRT timings. Google's transcription language list does not explicitly name Taiwanese Traditional Mandarin; existing Chinese conversion settings change the text, not its timing.
 
 The `text` and `json` choices write local TXT, not raw JSON. Use `srt` or `verbose_json` when timecodes are required. Presets do not guarantee account access; connection tests only check the endpoint or model listing and do not upload test audio. Actual transcription is subject to provider permissions, quotas, and charges. Use the correct key for each service. See [Groq Speech-to-Text](https://console.groq.com/docs/speech-to-text), [OpenAI deprecations](https://developers.openai.com/api/docs/deprecations), and [Gemini file transcription](https://ai.google.dev/gemini-api/docs/transcribe).
 

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .gemini_asr import GEMINI_BASE_URL, GEMINI_DURATION_LIMIT, transcribe_gemini_file
+from .gemini_asr import GEMINI_BASE_URL, gemini_request_limit, transcribe_gemini_file
 from .providers import TIMED_FORMATS, model_has_timestamps, validate_model_output
 from .models import AsrOptions, SlideFrame, TranscriptSegment
 from .remote_asr import (
@@ -675,7 +675,8 @@ def run_gemini(
     duration = probe_media_duration(media)
     if duration <= 0:
         raise ValueError("The media has no usable audio duration.")
-    over_cap = duration >= GEMINI_DURATION_LIMIT or media.stat().st_size > upload_size_limit(options)
+    request_limit = gemini_request_limit(options.model, timed)
+    over_cap = duration > request_limit or media.stat().st_size > upload_size_limit(options)
     strategy = options.endpoint_upload_strategy
     if strategy == "direct" and over_cap:
         raise ValueError("The media exceeds the safe Gemini request size/duration; choose Auto or Chunked.")
@@ -684,7 +685,7 @@ def run_gemini(
     if strategy == "chunked" or over_cap or media.suffix.lower() not in {".m4a", ".flac", ".wav", ".mp3", ".ogg", ".opus", ".aac"}:
         parts, chunk_dir, manifest = prepare_audio_chunks(
             media, output, options, progress, overlap_seconds=0.0,
-            max_duration_seconds=GEMINI_DURATION_LIMIT - 1,
+            max_duration_seconds=request_limit - 1,
         )
     segments: list[TranscriptSegment] = []
     texts: list[str] = []

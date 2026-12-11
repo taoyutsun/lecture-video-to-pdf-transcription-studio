@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from .credentials import CredentialError, WindowsCredentialStore
-from .gemini_asr import GEMINI_BASE_URL, GEMINI_TRANSCRIBE
+from .gemini_asr import GEMINI_BASE_URL, GEMINI_TRANSCRIBE, GEMINI_TRANSCRIBE_LEGACY, GEMINI_TRANSCRIBE_MODELS, gemini_request_limit
 
 PROVIDERS = {
     "groq": {
@@ -25,7 +25,7 @@ PROVIDERS = {
     },
     "gemini": {
         "name": "Gemini", "base_url": GEMINI_BASE_URL,
-        "models": [GEMINI_TRANSCRIBE], "default_model": GEMINI_TRANSCRIBE, "timestamps": True,
+        "models": list(GEMINI_TRANSCRIBE_MODELS), "default_model": GEMINI_TRANSCRIBE, "timestamps": True,
     },
     "qwen": {
         "name": "本機 QwenASR", "base_url": "http://127.0.0.1:11435",
@@ -60,7 +60,12 @@ def model_capability(provider: str, model: str, base_url: str = "") -> dict:
         timestamps = model in OPENAI_TIMED_MODELS
         return {"timestamps": timestamps, "deprecated_on": "2027-02-26" if model in LEGACY_OPENAI_MODELS else None}
     if provider == "gemini":
-        return {"timestamps": model == GEMINI_TRANSCRIBE, "deprecated_on": None}
+        return {
+            "timestamps": model in GEMINI_TRANSCRIBE_MODELS,
+            "deprecated_on": None,
+            "legacy": model == GEMINI_TRANSCRIBE_LEGACY,
+            "max_direct_timed_minutes": gemini_request_limit(model, True) // 60 if model in GEMINI_TRANSCRIBE_MODELS else None,
+        }
     # Custom capability is unknown until the endpoint returns actual timestamps.
     return {"timestamps": None if provider == "custom" else True, "deprecated_on": None}
 
