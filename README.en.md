@@ -14,7 +14,7 @@ PDF extraction does not require ASR. Transcription can use local Faster Whisper,
 - Crop a lecture area with `x,y,w,h` when the video contains a speaker camera or extra UI
 - Standalone transcription for videos and audio files
 - Optional ASR engines:
-  - `faster-whisper`
+  - Local Faster Whisper and Cohere Transcribe 2 (Windows x64)
   - OpenAI-compatible ASR endpoint
   - Compatible with QwenASR, faster-whisper server, speaches, whisper.cpp server, Groq Whisper API, and similar services
 - Cloud ASR can extract and chunk audio automatically for long media that exceeds a provider's single-upload limit
@@ -42,8 +42,8 @@ By default, open `http://127.0.0.1:8787/`. If that port is already in use, choos
 
 The release provides two Windows portable archives:
 
-- `LectureVideo2PDF-v0.4.1-windows-x64.zip`: standard build for most users; supports PDF extraction, OpenAI-compatible endpoints, and `faster-whisper` CPU transcription.
-- `LectureVideo2PDF-v0.4.1-windows-x64-cuda.zip`: CUDA GPU build with CUDA 12 runtime bundled, for users who want NVIDIA GPU acceleration with local `faster-whisper`; this archive is significantly larger.
+- [`LectureVideo2PDF-v0.5.0-windows-x64.zip`](https://github.com/taoyutsun/lecture-video-to-pdf-transcription-studio/releases/download/v0.5.0/LectureVideo2PDF-v0.5.0-windows-x64.zip) The standard build supports PDF, cloud transcription, Faster Whisper on CPU and Cohere Transcribe 2 on Vulkan GPU or CPU.
+- [`LectureVideo2PDF-v0.5.0-windows-x64-cuda.zip`](https://github.com/taoyutsun/lecture-video-to-pdf-transcription-studio/releases/download/v0.5.0/LectureVideo2PDF-v0.5.0-windows-x64-cuda.zip) The CUDA build adds CUDA 12 libraries for Faster Whisper on NVIDIA GPUs.
 
 Download and extract the archive, open the extracted `LectureVideo2PDF` folder, then double-click `LectureVideo2PDF.exe` to start the Web UI.
 
@@ -118,9 +118,9 @@ lecture-video-to-pdf transcribe "D:\Audio\lecture.mp3" --out output --asr faster
 lecture-video-studio transcribe "D:\Videos\lecture.mp4" --asr openai-compatible --endpoint-base-url https://api.groq.com/openai/v1 --asr-model whisper-large-v3-turbo --endpoint-upload-strategy auto
 ```
 
-## Cohere Transcribe 2 (Windows x64 preview)
+## Cohere Transcribe 2 (Windows x64)
 
-Available in 0.5.0b1, separate from the published v0.4.1 builds. Select **Cohere Transcribe 2** for transcription or PDF with transcription. The install button downloads only missing resources, verifies their SHA-256 and stores them under `%LOCALAPPDATA%\LectureVideo2PDF\cohere`. These include the [Q8 model](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) (~2.35 GB) and [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) (~18 MB). Matching Hugging Face and Agent Audio Workflow caches can supply the model. Inference runs offline without API credentials.
+Select **Cohere Transcribe 2** for transcription or PDF with transcription. The install button downloads only missing resources, verifies their SHA-256 and stores them under `%LOCALAPPDATA%\LectureVideo2PDF\cohere`. These include the [Q8 model](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) (~2.35 GB) and [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) (~18 MB). Matching Hugging Face and Agent Audio Workflow caches can supply the model. Inference runs offline without API credentials.
 
 Auto tries a discrete Vulkan GPU first and falls back to CPU on load failure. Explicit Vulkan mode reports a failure instead. Results show the actual device. Choose TXT for plain text or TXT + SRT for timed subtitles and, in PDF mode, a slide map. Incomplete alignment produces a warning and TXT only.
 
@@ -149,7 +149,7 @@ Common models:
 
 When the device is set to `auto`, the tool prefers a usable GPU. If `cuda` is selected, or `auto` chooses GPU, the tool first tries to add available CUDA 12 DLL directories before loading `faster-whisper`. It falls back to CPU/int8 only after GPU loading actually fails, and reports the reason in the result warning.
 
-If the computer has an NVIDIA GPU but the standard portable build cannot load CUDA 12 runtime, use `LectureVideo2PDF-v0.4.1-windows-x64-cuda.zip`. In source/dev mode, the Web UI shows a **CUDA GPU acceleration dependencies** block under **faster-whisper** settings. Users can explicitly allow installation, and the tool will install GPU runtime dependencies in the background before conversion. These packages are large, so the tool never installs them without confirmation. Portable releases do not install CUDA runtime Python packages at runtime; to rebuild a GPU portable package yourself, install the dependencies in source/dev mode and run `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`. Builds do not overwrite existing output; choose a fresh `-DistPath` when rebuilding.
+If the computer has an NVIDIA GPU but the standard portable build cannot load CUDA 12 runtime, use `LectureVideo2PDF-v0.5.0-windows-x64-cuda.zip`. In source/dev mode, the Web UI shows a **CUDA GPU acceleration dependencies** block under **faster-whisper** settings. Users can explicitly allow installation, and the tool will install GPU runtime dependencies in the background before conversion. These packages are large, so the tool never installs them without confirmation. Portable releases do not install CUDA runtime Python packages at runtime; to rebuild a GPU portable package yourself, install the dependencies in source/dev mode and run `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`. Builds do not overwrite existing output; choose a fresh `-DistPath` when rebuilding.
 
 Manual CUDA runtime install:
 

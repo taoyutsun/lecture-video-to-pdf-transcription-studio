@@ -13,7 +13,7 @@ English: [README.en.md](README.en.md)
 - 支援手動裁切 `x,y,w,h`，適合有講者鏡頭、Zoom 畫面或版面不固定的影片
 - 語音轉文字可獨立使用，支援常見影片與音檔
 - ASR 支援：
-  - 內建選配 `faster-whisper`
+  - 本機 Faster Whisper、Cohere Transcribe 2（Windows x64）
   - OpenAI-compatible ASR endpoint
   - 可串接 QwenASR、faster-whisper server、speaches、whisper.cpp server、Groq Whisper API 等相容端點
 - 雲端 ASR 可自動抽取音軌並分段上傳，支援超過單次附件容量限制的長影音
@@ -41,8 +41,8 @@ py -3.10 -m venv .venv
 
 Release 提供兩種 Windows portable 壓縮檔：
 
-- `LectureVideo2PDF-v0.4.1-windows-x64.zip`：標準版，適合大多數使用者；支援 PDF 擷取、OpenAI-compatible endpoint、以及 `faster-whisper` CPU 轉錄。
-- `LectureVideo2PDF-v0.4.1-windows-x64-cuda.zip`：CUDA GPU 版，內建 CUDA 12 runtime，適合想用 NVIDIA GPU 加速本機 `faster-whisper` 的使用者；檔案明顯較大。
+- [`LectureVideo2PDF-v0.5.0-windows-x64.zip`](https://github.com/taoyutsun/lecture-video-to-pdf-transcription-studio/releases/download/v0.5.0/LectureVideo2PDF-v0.5.0-windows-x64.zip) 標準版支援 PDF、雲端轉錄、Faster Whisper CPU 及 Cohere Transcribe 2 的 Vulkan GPU／CPU 轉錄。
+- [`LectureVideo2PDF-v0.5.0-windows-x64-cuda.zip`](https://github.com/taoyutsun/lecture-video-to-pdf-transcription-studio/releases/download/v0.5.0/LectureVideo2PDF-v0.5.0-windows-x64-cuda.zip) CUDA 版另含 CUDA 12 執行元件，適合用 NVIDIA GPU 加速 Faster Whisper。
 
 下載後解壓縮，進入解壓縮出的 `LectureVideo2PDF` 資料夾，直接雙擊 `LectureVideo2PDF.exe` 即可啟動 Web UI。
 
@@ -117,9 +117,9 @@ lecture-video-to-pdf transcribe "D:\Audio\lecture.mp3" --out output --asr faster
 lecture-video-studio transcribe "D:\Videos\lecture.mp4" --asr openai-compatible --endpoint-base-url https://api.groq.com/openai/v1 --asr-model whisper-large-v3-turbo --endpoint-upload-strategy auto
 ```
 
-## Cohere Transcribe 2（Windows x64 測試版）
+## Cohere Transcribe 2（Windows x64）
 
-此功能在 0.5.0b1 加入，已發布的 v0.4.1 不含此選項。在「語音轉文字」或「PDF + 語音轉文字」的 ASR 引擎選擇 **Cohere Transcribe 2（本機）**。首次使用時按「下載並安裝」，只會下載缺少的 [Q8 模型](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf)（約 2.35 GB）與 [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) 元件（約 18 MB），並檢查下載檔的 SHA-256。檔案位於 `%LOCALAPPDATA%\LectureVideo2PDF\cohere`，也可沿用相同版本的 Hugging Face 或 Agent Audio Workflow 模型快取。就緒後可離線轉錄，無需 API 金鑰。
+在「語音轉文字」或「PDF + 語音轉文字」的 ASR 引擎選擇 **Cohere Transcribe 2（本機）**。首次使用時按「下載並安裝」，只會下載缺少的 [Q8 模型](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf)（約 2.35 GB）與 [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) 元件（約 18 MB），並檢查下載檔的 SHA-256。檔案位於 `%LOCALAPPDATA%\LectureVideo2PDF\cohere`，也可沿用相同版本的 Hugging Face 或 Agent Audio Workflow 模型快取。就緒後可離線轉錄，無需 API 金鑰。
 
 自動模式優先用 Vulkan 獨立顯卡，載入失敗時才嘗試 CPU。手動選擇 GPU 時若載入失敗會回報錯誤。結果區會顯示實際使用的裝置。中文選「繁體中文」可省去自動偵測後重新辨識字詞時間碼的步驟。選 TXT + SRT 可產生字幕，搭配 PDF 時會產生投影片對照。時間碼不完整時只保留 TXT 並顯示提醒。選 TXT 可跳過時間碼處理。
 
@@ -148,7 +148,7 @@ PDF 擷取不需要 ASR。Windows portable 標準版會內建 `faster-whisper` C
 
 裝置使用 `auto` 時會優先使用可用的 GPU。若選擇 `cuda` 或 `auto` 嘗試 GPU，但 CUDA runtime 無法載入，工具會先嘗試加入可用的 CUDA 12 DLL 目錄；只有 GPU 載入實際失敗時，才會自動退回 CPU/int8 轉錄並在結果區顯示提醒。
 
-若電腦有 NVIDIA GPU，但標準 portable 版無法載入 CUDA 12 runtime，請改用 `LectureVideo2PDF-v0.4.1-windows-x64-cuda.zip`。Source/dev 模式的 Web UI 會在 **faster-whisper** 設定區顯示「CUDA GPU 加速依賴」；使用者可勾選允許安裝，讓程式在開始轉換前背景安裝 GPU runtime。這些套件體積較大，因此不會在未確認時自動安裝。Portable release 不會在執行時安裝 CUDA runtime Python 套件；若要自行重新打包 GPU 版 portable，可在 source/dev 模式安裝依賴後執行 `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`。打包不會覆蓋已有輸出；重建時請指定新的 `-DistPath`。
+若電腦有 NVIDIA GPU，但標準 portable 版無法載入 CUDA 12 runtime，請改用 `LectureVideo2PDF-v0.5.0-windows-x64-cuda.zip`。Source/dev 模式的 Web UI 會在 **faster-whisper** 設定區顯示「CUDA GPU 加速依賴」；使用者可勾選允許安裝，讓程式在開始轉換前背景安裝 GPU runtime。這些套件體積較大，因此不會在未確認時自動安裝。Portable release 不會在執行時安裝 CUDA runtime Python 套件；若要自行重新打包 GPU 版 portable，可在 source/dev 模式安裝依賴後執行 `.\scripts\build_portable.ps1 -IncludeCudaRuntime -DistPath dist-gpu`。打包不會覆蓋已有輸出；重建時請指定新的 `-DistPath`。
 
 手動安裝 CUDA runtime 依賴：
 
