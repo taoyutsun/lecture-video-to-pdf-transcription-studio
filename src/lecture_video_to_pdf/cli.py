@@ -105,11 +105,11 @@ def build_parser() -> argparse.ArgumentParser:
     conv.add_argument("--out", default="output")
     conv.add_argument("--crop", default="auto", help="auto or x,y,w,h")
     conv.add_argument("--mode", choices=["fast", "balanced", "sensitive"], default="balanced")
-    conv.add_argument("--asr", choices=["none", "faster-whisper", "openai-compatible"], default="none")
+    conv.add_argument("--asr", choices=["none", "faster-whisper", "cohere", "openai-compatible"], default="none")
     conv.add_argument("--asr-model", default="base")
     conv.add_argument("--language", default="", help="auto, zh-TW, zh-CN, en, ja, ...")
     conv.add_argument("--response-format", choices=["srt", "verbose_json", "json", "text"], default="srt")
-    conv.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    conv.add_argument("--device", choices=["auto", "cpu", "cuda", "vulkan"], default="auto")
     conv.add_argument("--compute-type", choices=["auto", "int8", "float16", "int8_float16"], default="auto")
     conv.add_argument("--endpoint-base-url", default="")
     conv.add_argument("--api-key", default="")
@@ -120,11 +120,11 @@ def build_parser() -> argparse.ArgumentParser:
     trans = sub.add_parser("transcribe", help="Transcribe a video or audio file")
     trans.add_argument("media")
     trans.add_argument("--out", default="output")
-    trans.add_argument("--asr", choices=["faster-whisper", "openai-compatible"], default="faster-whisper")
+    trans.add_argument("--asr", choices=["faster-whisper", "cohere", "openai-compatible"], default="faster-whisper")
     trans.add_argument("--asr-model", default="base")
     trans.add_argument("--language", default="", help="auto, zh-TW, zh-CN, en, ja, ...")
     trans.add_argument("--response-format", choices=["srt", "verbose_json", "json", "text"], default="srt")
-    trans.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    trans.add_argument("--device", choices=["auto", "cpu", "cuda", "vulkan"], default="auto")
     trans.add_argument("--compute-type", choices=["auto", "int8", "float16", "int8_float16"], default="auto")
     trans.add_argument("--endpoint-base-url", default="")
     trans.add_argument("--api-key", default="")
@@ -141,6 +141,10 @@ def main(argv: list[str] | None = None) -> int:
         argv = ["run"]
     parser = build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "device", None) == "vulkan" and args.asr != "cohere":
+        parser.error("Vulkan is only available with --asr cohere.")
+    if getattr(args, "asr", None) == "cohere" and args.device == "cuda":
+        parser.error("Use --device vulkan for Cohere GPU transcription.")
     if args.command == "run":
         run_server(args.host, args.port, not args.no_browser)
         return 0

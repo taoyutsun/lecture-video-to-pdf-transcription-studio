@@ -768,6 +768,16 @@ def run_asr_if_requested(
 ) -> dict:
     video = Path(video_path)
     output = Path(output_dir)
+    if options.engine == "cohere":
+        from .cohere_asr import transcribe
+
+        text, segments, device, warnings = transcribe(
+            video, options.device, _asr_request_language(options.language), _timed_output(options), progress
+        )
+        segments = _convert_chinese_segments(segments, options.language)
+        outputs = _write_outputs(output, slides, segments, _convert_chinese_text(text, options.language),
+                                 write_slide_map=write_slide_map, write_srt=bool(segments))
+        return {**outputs, "asr_device": device, "warnings": warnings}
     if options.engine == "faster-whisper":
         return run_faster_whisper(video, output, options, slides, progress, write_slide_map=write_slide_map)
     if options.engine == "openai-compatible":

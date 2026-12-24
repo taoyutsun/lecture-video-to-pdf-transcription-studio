@@ -3,7 +3,7 @@
 中文名稱：**課程影片轉講義 PDF 與逐字稿工具**  
 English: [README.en.md](README.en.md)
 
-這是一個本地執行的 Web 工具，主要用於從課程影片、線上教學、讀書會錄影、簡報錄影中擷取乾淨的講義 PDF，並提供可獨立使用的語音轉文字功能。PDF 擷取不需要 ASR；語音轉文字可使用本機 `faster-whisper` 或 OpenAI-compatible ASR endpoint。
+這是一個本地執行的 Web 工具，主要用於從課程影片、線上教學、讀書會錄影、簡報錄影中擷取乾淨的講義 PDF，並提供可獨立使用的語音轉文字功能。PDF 擷取不需要 ASR。語音轉文字可使用本機 Faster Whisper、Cohere Transcribe 2 或雲端 API。
 
 ## 功能特色
 
@@ -115,6 +115,16 @@ lecture-video-to-pdf convert "D:\Videos\lecture.mp4" --out output --asr openai-c
 ```powershell
 lecture-video-to-pdf transcribe "D:\Audio\lecture.mp3" --out output --asr faster-whisper --asr-model base --response-format srt
 lecture-video-studio transcribe "D:\Videos\lecture.mp4" --asr openai-compatible --endpoint-base-url https://api.groq.com/openai/v1 --asr-model whisper-large-v3-turbo --endpoint-upload-strategy auto
+```
+
+## Cohere Transcribe 2（Windows x64 測試版）
+
+此功能在 0.5.0b1 加入，已發布的 v0.4.1 不含此選項。在「語音轉文字」或「PDF + 語音轉文字」的 ASR 引擎選擇 **Cohere Transcribe 2（本機）**。首次使用時按「下載並安裝」，只會下載缺少的 [Q8 模型](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf)（約 2.35 GB）與 [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) 元件（約 18 MB），並檢查下載檔的 SHA-256。檔案位於 `%LOCALAPPDATA%\LectureVideo2PDF\cohere`，也可沿用相同版本的 Hugging Face 或 Agent Audio Workflow 模型快取。就緒後可離線轉錄，無需 API 金鑰。
+
+自動模式優先用 Vulkan 獨立顯卡，載入失敗時才嘗試 CPU。手動選擇 GPU 時若載入失敗會回報錯誤。結果區會顯示實際使用的裝置。中文選「繁體中文」可省去自動偵測後重新辨識字詞時間碼的步驟。選 TXT + SRT 可產生字幕，搭配 PDF 時會產生投影片對照。時間碼不完整時只保留 TXT 並顯示提醒。選 TXT 可跳過時間碼處理。
+
+```powershell
+lecture-video-studio transcribe "D:\Audio\lecture.mp3" --asr cohere --device auto --language zh-TW --response-format srt
 ```
 
 ## faster-whisper

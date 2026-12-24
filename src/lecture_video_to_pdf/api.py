@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .asr import test_openai_compatible_endpoint
 from .config import load_config
+from . import cohere_setup
 from .gemini_asr import GEMINI_BASE_URL, test_gemini_endpoint
 from .credentials import CredentialError
 from .installer import cuda_runtime_installer, faster_whisper_installer
@@ -33,7 +34,7 @@ from .metadata import (
     OPENAI_ASR_MODELS,
     SOURCE_REPO_URL,
 )
-from .models import AsrOptions, ConversionOptions
+from .models import AsrEngine, AsrOptions, ConversionOptions
 from .providers import ProviderProfiles, normalize_endpoint, profiles, validate_model_output
 from .security import LocalSessionMiddleware
 from .pipeline import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, is_supported_media_file, is_video_file, rebuild_pdf_from_metadata
@@ -43,7 +44,7 @@ WEB_DIR = Path(__file__).parent / "web"
 
 
 class AsrRequest(BaseModel):
-    engine: Literal["none", "faster-whisper", "openai-compatible"] = "none"
+    engine: AsrEngine = "none"
     model: str = "base"
     language: str | None = ""
     device: str = "auto"
@@ -154,6 +155,7 @@ def create_app(profile_store: ProviderProfiles | None = None) -> FastAPI:
             },
             "asr": {
                 "models": ASR_MODELS,
+                "cohere": cohere_setup.status(),
                 "openai_models": OPENAI_ASR_MODELS,
                 "languages": LANGUAGE_OPTIONS,
                 "faster_whisper_installed": package_installed("faster_whisper"),
@@ -212,6 +214,8 @@ def create_app(profile_store: ProviderProfiles | None = None) -> FastAPI:
                     raise ValueError("請輸入 Gemini API Key。")
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from None
+        else:
+            asr_payload.update(api_key="", endpoint_base_url="")
         asr_options = AsrOptions(**asr_payload)
         if req.task in {"transcription", "slides_and_transcription"} and asr_options.engine == "none":
             raise HTTPException(status_code=400, detail="Transcription requires an ASR engine.")
@@ -325,6 +329,15 @@ def create_app(profile_store: ProviderProfiles | None = None) -> FastAPI:
             return store.delete_key(profile_id)
         except (ValueError, CredentialError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    @app.post("/api/asr/cohere/install")
+    def install_cohere(req: InstallRequest):
+        if not req.confirm:
+            raise HTTPException(status_code=400, detail="請確認下載本機模型與執行元件。")
+        try:
+            return cohere_setup.install()
+        except Exception:
+            raise HTTPException(status_code=500, detail="Cohere 安裝失敗，請檢查網路、磁碟空間與檔案完整性。") from None
 
     @app.get("/api/asr/faster-whisper/install")
     def faster_whisper_install_status():

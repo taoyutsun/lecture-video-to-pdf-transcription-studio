@@ -109,6 +109,7 @@ def run_transcription(
         "thumbs_dir": None,
         "slides": [],
         "transcript_path": asr_result.get("transcript_path"),
+        "asr_device": asr_result.get("asr_device"),
         "transcript_srt_path": asr_result.get("transcript_srt_path"),
         "transcription_manifest_path": asr_result.get("transcription_manifest_path"),
         "slide_map_path": None,
@@ -203,11 +204,13 @@ def run_conversion(
     transcript_srt_path = None
     transcription_manifest_path = None
     slide_map_path = None
+    asr_device = None
     if options.asr.engine != "none":
         progress(0.80, "執行選配語音轉文字")
         try:
             asr_result = run_asr_if_requested(video_path, root, options.asr, slides, progress)
             transcript_path = asr_result.get("transcript_path")
+            asr_device = asr_result.get("asr_device")
             transcript_srt_path = asr_result.get("transcript_srt_path")
             transcription_manifest_path = asr_result.get("transcription_manifest_path")
             slide_map_path = asr_result.get("slide_map_path")
@@ -228,6 +231,7 @@ def run_conversion(
         transcript_srt_path=transcript_srt_path,
         transcription_manifest_path=transcription_manifest_path,
         slide_map_path=slide_map_path,
+        asr_device=asr_device,
         warnings=warnings,
     )
     _write_json(metadata_path, _metadata_payload(result))

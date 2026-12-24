@@ -222,6 +222,15 @@ function updateModeUi() {
 function updateAsrVisibility() {
   const needsAsr = taskNeedsAsr();
   const engine = needsAsr ? $("asrEngine").value : "none";
+  const cohere = engine === "cohere";
+  setVisible("cohereOptions", cohere);
+  if (state.cohere) {
+    $("envStatus").textContent = cohere ? "本機轉錄 · Cohere" : state.hardwareLabel;
+    const language = $("asrLanguage").value;
+    const choices = cohere ? state.cohereLanguages : state.languages;
+    $("asrLanguage").replaceChildren(...choices.map(item => new Option(item.label_zh, item.value)));
+    if (choices.some(item => item.value === language)) $("asrLanguage").value = language;
+  }
   setVisible("asrCommonOptions", needsAsr && engine !== "none");
   setVisible("fasterWhisperOptions", needsAsr && engine === "faster-whisper");
   setVisible("endpointOptions", needsAsr && engine === "openai-compatible");
@@ -266,6 +275,7 @@ function renderBatchJobs() {
 function renderArtifacts(result) {
   if (!result) return;
   const rows = [
+    ["轉錄裝置", result.asr_device],
     ["PDF", result.pdf_path],
     ["metadata", result.metadata_path],
     ["投影片圖片資料夾", result.slides_dir],
@@ -336,12 +346,15 @@ function modelDisplayLabel(profile, model) {
 function setResponseFormatOptions() {
   const current = $("responseFormat").value;
   const profile = state.activeProfile;
-  const cap = endpointCapability(profile, endpointModel());
-  const options = cap.timestamps === false ? ["text", "json"] : ["srt", "verbose_json", "json", "text"];
+  const engine = $("asrEngine").value;
+  const cloud = engine === "openai-compatible";
+  const cap = cloud ? endpointCapability(profile, endpointModel()) : {};
+  const options = engine === "cohere" ? ["srt", "text"]
+    : cap.timestamps === false ? ["text", "json"] : ["srt", "verbose_json", "json", "text"];
   const labels = { srt: "TXT + SRT（含時間碼）", verbose_json: "TXT + SRT（以結構化時間碼產生）", json: "TXT（JSON 回應）", text: "TXT（無時間碼）" };
   $("responseFormat").replaceChildren(...options.map((format) => new Option(labels[format], format)));
   $("responseFormat").value = options.includes(current) ? current : options[0];
-  if (!profile) return;
+  if (!profile || !cloud) return;
   renderModelStatus();
   const notes = [];
   if (cap.timestamps === false) notes.push("此模型無字幕時間碼，僅輸出 TXT，不產生投影片時間對照。");
@@ -354,6 +367,16 @@ function setResponseFormatOptions() {
   if (notes.length) $("modelStatus").textContent += `。 ${notes.join(" ")}`;
 }
 
+
+function renderCohere(data) {
+  state.cohere = data;
+  const missing = [];
+  if (!data.model) missing.push("Q8 模型（約 2.35 GB）");
+  if (!data.runtime) missing.push("Vulkan / CPU 元件（約 18 MB）");
+  $("cohereStatus").textContent = !data.supported ? "目前僅支援 Windows x64。"
+    : missing.length ? "需下載" + missing.join("、") : "模型與執行元件已就緒，可離線轉錄。";
+  setVisible("installCohere", data.supported && missing.length > 0);
+}
 
 function renderFasterWhisperInstallStatus(data) {
   state.fasterWhisperInstall = data || {
@@ -563,8 +586,8 @@ function collectRequest(videoPath) {
   const engine = needsAsr ? $("asrEngine").value : "none";
   const model = engine === "openai-compatible"
     ? endpointModel()
-    : ($("asrModel").value || "base");
-  const selectedDevice = $("asrDevice").value;
+    : engine === "cohere" ? "cohere-transcribe-2.0-Q8_0" : ($("asrModel").value || "base");
+  const selectedDevice = engine === "cohere" ? $("cohereDevice").value : $("asrDevice").value;
   const details = state.cudaRuntimeInstall?.details || state.cudaDiagnostics || {};
   const device = engine === "faster-whisper"
     && selectedDevice === "auto"
@@ -584,8 +607,8 @@ function collectRequest(videoPath) {
       language: getSelectedLanguage(),
       device,
       compute_type: $("computeType").value,
-      endpoint_base_url: $("endpointBaseUrl").value.trim(),
-      api_key: $("apiKey").value,
+      endpoint_base_url: engine === "openai-compatible" ? $("endpointBaseUrl").value.trim() : "",
+      api_key: engine === "openai-compatible" ? $("apiKey").value : "",
       profile_id: engine === "openai-compatible" ? state.activeProfile?.id : null,
       use_saved_key: engine === "openai-compatible" && Boolean(state.activeProfile?.has_key) && !$("apiKey").value,
       response_format: $("responseFormat").value,
@@ -630,6 +653,10 @@ async function startJobs() {
   }
 
   $("startBtn").disabled = true;
+  if (taskNeedsAsr() && $("asrEngine").value === "cohere" &&
+      !(state.cohere?.supported && state.cohere.model && state.cohere.runtime)) {
+    throw new Error($("cohereStatus").textContent);
+  }
   await ensureFasterWhisperReady();
   await ensureCudaRuntimeReady();
   if (taskNeedsAsr() && $("asrEngine").value === "openai-compatible") {
@@ -759,7 +786,37 @@ function bindEvents() {
     updateModeUi();
   });
   $("taskMode").addEventListener("change", updateModeUi);
-  $("asrEngine").addEventListener("change", updateAsrVisibility);
+  $("asrEngine").addEventListener("change", () => {
+    const enteringCohere = $("asrEngine").value === "cohere";
+    if (enteringCohere) {
+      state.otherSettings = {language: $("asrLanguage").value, format: $("responseFormat").value};
+    } else if (state.otherSettings) {
+      state.cohereSettings = {language: $("asrLanguage").value, format: $("responseFormat").value};
+    }
+    if ($("asrEngine").value !== "openai-compatible") {
+      $("apiKey").value = "";
+      $("saveApiKey").checked = false;
+    }
+    updateAsrVisibility();
+    const restore = enteringCohere ? (state.cohereSettings || {language: "", format: "srt"}) : state.otherSettings;
+    if (restore) {
+      $("asrLanguage").value = restore.language;
+      $("responseFormat").value = restore.format;
+      setResponseFormatOptions();
+    }
+    if (!enteringCohere) state.otherSettings = null;
+  });
+  $("installCohere").addEventListener("click", async () => {
+    $("installCohere").disabled = true;
+    $("cohereStatus").textContent = "正在下載並驗證檔案，請稍候…";
+    try {
+      renderCohere(await requestJson("/api/asr/cohere/install", { confirm: true }));
+    } catch (err) {
+      $("cohereStatus").textContent = err.message;
+    } finally {
+      $("installCohere").disabled = false;
+    }
+  });
   $("endpointUploadStrategy").addEventListener("change", updateUploadStrategy);
   $("endpointProfile").addEventListener("change", () => applyProfile($("endpointProfile").value));
   $("endpointBaseUrl").addEventListener("input", () => {
@@ -887,6 +944,14 @@ async function init() {
     $("envStatus").textContent = "CPU 模式";
   }
 
+  state.hardwareLabel = $("envStatus").textContent;
+  state.languages = meta.asr.languages;
+  state.cohereLanguages = state.languages.filter(item =>
+    !item.value || meta.asr.cohere.languages.includes(item.value.split("-")[0]));
+  for (const [value, label_zh] of Object.entries({nl: "荷蘭文", pl: "波蘭文", el: "希臘文", vi: "越南文"})) {
+    state.cohereLanguages.push({value, label_zh});
+  }
+  renderCohere(meta.asr.cohere);
   $("asrModel").innerHTML = meta.asr.models.map((model) => `<option value="${model}">${model}</option>`).join("");
   $("asrModel").value = meta.asr.cuda_available ? "turbo" : "base";
   $("asrLanguage").innerHTML = meta.asr.languages

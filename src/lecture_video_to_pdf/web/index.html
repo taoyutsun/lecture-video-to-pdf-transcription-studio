@@ -72,6 +72,7 @@
               <select id="asrEngine">
                 <option value="none" selected>none</option>
                 <option value="faster-whisper">faster-whisper</option>
+                <option value="cohere">Cohere Transcribe 2（本機）</option>
                 <option value="openai-compatible">雲端 API／相容端點</option>
               </select>
             </label>
@@ -83,7 +84,7 @@
                   <select id="asrLanguage"></select>
                 </label>
                 <label>
-                  response_format
+                  輸出格式
                   <select id="responseFormat">
                     <option value="srt" selected>srt</option>
                     <option value="verbose_json">verbose_json</option>
@@ -91,6 +92,21 @@
                     <option value="text">text</option>
                   </select>
                 </label>
+              </div>
+            </div>
+
+            <div id="cohereOptions" class="conditional hidden">
+              <label>運算裝置
+                <select id="cohereDevice">
+                  <option value="auto">自動（優先使用 Vulkan 獨立顯卡）</option>
+                  <option value="vulkan">GPU（Vulkan）</option>
+                  <option value="cpu">CPU</option>
+                </select>
+              </label>
+              <div class="dependency-box">
+                <strong>Cohere Transcribe 2 · Q8</strong>
+                <p id="cohereStatus" role="status"></p>
+                <button type="button" id="installCohere" class="hidden">下載並安裝</button>
               </div>
             </div>
 

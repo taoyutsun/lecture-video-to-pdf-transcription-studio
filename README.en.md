@@ -4,7 +4,7 @@ Traditional Chinese: [README.md](README.md)
 
 **Lecture Video to PDF & Transcription Studio** is a local Web utility for extracting clean slide PDFs from lecture videos, online courses, study group recordings, and presentation videos. It also provides standalone transcription for common video and audio files.
 
-PDF extraction does not require ASR. Transcription can use local `faster-whisper` or an OpenAI-compatible ASR endpoint.
+PDF extraction does not require ASR. Transcription can use local Faster Whisper, local Cohere Transcribe 2 or a cloud API.
 
 ## Features
 
@@ -116,6 +116,16 @@ Transcribe only:
 ```powershell
 lecture-video-to-pdf transcribe "D:\Audio\lecture.mp3" --out output --asr faster-whisper --asr-model base --response-format srt
 lecture-video-studio transcribe "D:\Videos\lecture.mp4" --asr openai-compatible --endpoint-base-url https://api.groq.com/openai/v1 --asr-model whisper-large-v3-turbo --endpoint-upload-strategy auto
+```
+
+## Cohere Transcribe 2 (Windows x64 preview)
+
+Available in 0.5.0b1, separate from the published v0.4.1 builds. Select **Cohere Transcribe 2** for transcription or PDF with transcription. The install button downloads only missing resources, verifies their SHA-256 and stores them under `%LOCALAPPDATA%\LectureVideo2PDF\cohere`. These include the [Q8 model](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) (~2.35 GB) and [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) (~18 MB). Matching Hugging Face and Agent Audio Workflow caches can supply the model. Inference runs offline without API credentials.
+
+Auto tries a discrete Vulkan GPU first and falls back to CPU on load failure. Explicit Vulkan mode reports a failure instead. Results show the actual device. Choose TXT for plain text or TXT + SRT for timed subtitles and, in PDF mode, a slide map. Incomplete alignment produces a warning and TXT only.
+
+```powershell
+lecture-video-studio transcribe "D:\Audio\lecture.mp3" --asr cohere --device auto --language zh-TW --response-format srt
 ```
 
 ## faster-whisper

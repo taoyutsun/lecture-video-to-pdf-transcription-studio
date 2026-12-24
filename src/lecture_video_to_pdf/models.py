@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 Mode = Literal["fast", "balanced", "sensitive"]
-AsrEngine = Literal["none", "faster-whisper", "openai-compatible"]
+AsrEngine = Literal["none", "faster-whisper", "cohere", "openai-compatible"]
 EndpointUploadStrategy = Literal["auto", "direct", "chunked"]
 TaskType = Literal["slides", "transcription", "slides_and_transcription"]
 
@@ -81,6 +81,7 @@ class ConversionResult:
     transcription_manifest_path: str | None = None
     slide_map_path: str | None = None
     warnings: list[str] = field(default_factory=list)
+    asr_device: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
